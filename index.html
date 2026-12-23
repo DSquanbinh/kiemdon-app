@@ -35,6 +35,9 @@ nav svg{display:block;margin:0 auto 2px;width:22px;height:22px;fill:none;stroke:
 #toast{position:fixed;left:16px;right:16px;bottom:96px;background:var(--n);color:#fff;border-radius:12px;padding:12px;text-align:center;display:none;z-index:9}
 .note{font-size:13px;color:#9c4a00;margin-top:8px}
 table{width:100%;border-collapse:collapse;font-size:14px}td,th{border-bottom:1px solid #e3e8ee;padding:6px 4px;text-align:right}td:first-child,th:first-child{text-align:left}
+.mini{display:flex;gap:6px;flex-wrap:wrap}.mini button{width:auto;margin:6px 0 0;padding:8px 12px;font-size:13px}
+.li{display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid #e3e8ee;padding:6px 0}.li button{width:auto;margin:0;padding:6px 12px;font-size:13px}.off{opacity:.5;text-decoration:line-through}
+.add{display:flex;gap:8px;align-items:flex-end}.add button{width:auto;white-space:nowrap}
 </style></head><body>
 <header><span id="title">Nhập đơn</span><small id="sub"></small></header>
 <main id="main"></main>
@@ -54,31 +57,117 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 "use strict";
 const NO="Không có sai sót";
 const TYPES=["Không có chỉ định / chỉ định không phù hợp", "Có chỉ định nhưng chưa được kê thuốc", "Trùng lặp hoạt chất hoặc nhóm thuốc", "Liều quá cao", "Liều quá thấp", "Sai số lần hoặc thời điểm dùng", "Số ngày kê / số lượng không phù hợp", "Chống chỉ định", "Tương tác thuốc có ý nghĩa lâm sàng", "Chưa hiệu chỉnh liều (thận, gan, tuổi)", "Dạng bào chế / đường dùng không phù hợp", "Hướng dẫn sử dụng thiếu hoặc sai", "Sai thể thức, thiếu thông tin đơn (TT 26/2025)", "Không đúng điều kiện thanh toán BHYT", "Vấn đề khác"], SEV=["Nhẹ","Trung bình","Nghiêm trọng"], ACTS=["Đề nghị ngưng thuốc", "Đề nghị đổi thuốc", "Đề nghị chỉnh liều / cách dùng", "Đề nghị bổ sung thuốc", "Đề nghị chỉnh số ngày / số lượng", "Đề nghị bổ sung, sửa thông tin đơn", "Đề nghị theo dõi xét nghiệm / lâm sàng", "Tư vấn, hướng dẫn người bệnh", "Ghi nhận, không can thiệp", "Khác"], RESP=["Đồng ý", "Đồng ý một phần", "Không đồng ý", "Chưa phản hồi", "Không cần phản hồi"], OUTC=["Đã sửa đơn trước cấp phát", "Đã sửa sau cấp phát, đã liên hệ người bệnh", "Đã hướng dẫn người bệnh", "Giữ nguyên đơn (bác sĩ giải trình)", "Đang theo dõi", "Chưa giải quyết"];
-const KEY="kiemdon.v1";
+const API="https://uizldaqehefymvmlyzvm.supabase.co", PUB="sb_publishable_v7BOje7nUOiioCnra8JVoA_yMTZezzY";
+const SKEY="kiemdon.sess", OLD="kiemdon.v1";
 const HEAD=["Ngày kiểm","Mã đơn","Khoa / phòng khám","Bác sĩ kê đơn","Tuổi","Số thuốc trong đơn","Loại sai sót","Thuốc liên quan","Mô tả vấn đề","Mức độ","Biện pháp xử trí","Đề xuất cụ thể gửi bác sĩ","Phản hồi bác sĩ","Lý do bác sĩ (nếu không đồng ý)","Kết quả","Người duyệt"];
-const blank=()=>({rx:[],cfg:{ds:"DS01",bs:["BS01","BS02","BS03","BS04","BS05"],khoa:["Khám Nội","Khám Ngoại","Khám Nhi","Khám Sản","Khám Y học cổ truyền","Khám khác"]},last:{khoa:"",bs:""},backup:0});
-let db=blank(), broken=false;
-try{const s=localStorage.getItem(KEY); if(s) db=Object.assign(blank(),JSON.parse(s));}catch(e){broken=true}
+const blank=()=>({rx:[],lists:[],people:[],last:{khoa:"",bs:""},since:""});
+const load=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
+let sess=load(SKEY), db=blank(), broken=false, net="", syncing=false, again=false, ui={pw:null,name:null,f:{}};
+function openDb(){db=blank();broken=false;if(!sess)return;
+  try{const s=localStorage.getItem("kiemdon.v2."+sess.uid);if(s)db=Object.assign(blank(),JSON.parse(s))}catch(e){broken=true}}
+openDb();
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
 const vn=d=>d.split("-").reverse().join("/");
 function toast(m){const t=$("#toast");t.textContent=m;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",2800)}
-function save(){ if(broken){toast("Không đọc được dữ liệu cũ nên không ghi đè. Xem tab Cài đặt.");return false}
-  try{localStorage.setItem(KEY,JSON.stringify(db));return true}catch(e){toast("KHÔNG LƯU ĐƯỢC: bộ nhớ đầy hoặc bị chặn");return false}}
-function nextCode(date){const p=db.cfg.ds+"-"+date.slice(2).replace(/-/g,"")+"-";
+function save(){ if(!sess||broken){toast("Không đọc được dữ liệu trên máy nên không ghi đè. Đăng xuất rồi đăng nhập lại.");return false}
+  try{localStorage.setItem("kiemdon.v2."+sess.uid,JSON.stringify(db));return true}catch(e){toast("KHÔNG LƯU ĐƯỢC: bộ nhớ đầy hoặc bị chặn");return false}}
+const me=()=>sess?sess.me:{ds_code:"",role:"ds"};
+const isAdmin=()=>me().role==="admin";
+const L=k=>db.lists.filter(x=>x.kind===k&&x.active).map(x=>x.name);
+const dsOf=o=>(db.people.find(p=>p.id===o)||(sess&&o===sess.uid?sess.me:{})).ds_code||"?";
+const live=()=>db.rx.filter(r=>!r.deleted);
+const waiting=()=>db.rx.filter(r=>r.dirty).length;
+function nextCode(date){const p=me().ds_code+"-"+date.slice(2).replace(/-/g,"")+"-";
   const n=db.rx.filter(r=>r.code.startsWith(p)).reduce((m,r)=>Math.max(m,parseInt(r.code.slice(p.length))||0),0);
   return p+String(n+1).padStart(3,"0")}
+async function http(path,{method="GET",body,token,headers={}}={}){
+  let res;
+  try{res=await fetch(API+path,{method,headers:{apikey:PUB,...(token?{Authorization:"Bearer "+token}:{}),...(body?{"Content-Type":"application/json"}:{}),...headers},body:body?JSON.stringify(body):undefined,cache:"no-store"})}
+  catch(e){throw{net:true,msg:"Không có mạng"}}
+  const t=await res.text(); let j=null; try{j=t?JSON.parse(t):null}catch(e){}
+  if(!res.ok) throw{status:res.status,msg:(j&&(j.error_description||j.msg||j.message||j.error))||("Lỗi "+res.status)};
+  return j}
+const keepSess=()=>localStorage.setItem(SKEY,JSON.stringify(sess));
+const fromToken=t=>({access:t.access_token,refresh:t.refresh_token,exp:Date.now()+t.expires_in*1000,uid:t.user.id});
+let refreshing=null;
+async function token(){
+  if(sess.exp-Date.now()>60000) return sess.access;
+  if(!refreshing) refreshing=(async()=>{const uid=sess.uid;
+    const t=await http("/auth/v1/token?grant_type=refresh_token",{method:"POST",body:{refresh_token:sess.refresh}});
+    if(!sess||sess.uid!==uid) throw{msg:"Đã đăng xuất"};
+    Object.assign(sess,fromToken(t));keepSess()})().finally(()=>refreshing=null);
+  await refreshing; return sess.access}
+const call=async(path,o={})=>http(path,{...o,token:await token()});
+async function login(user,pw){
+  user=user.trim().toLowerCase(); if(!user||!pw) return toast("Nhập tên đăng nhập và mật khẩu");
+  try{
+    const t=await http("/auth/v1/token?grant_type=password",{method:"POST",body:{email:user.includes("@")?user:user+"@kiemdon.local",password:pw}});
+    const s=fromToken(t), p=await http(`/rest/v1/profiles?id=eq.${s.uid}&select=*`,{token:s.access});
+    if(!p.length||!p[0].active) return toast("Tài khoản chưa được cấp quyền hoặc đã bị khóa");
+    sess={...s,me:p[0]}; keepSess(); openDb(); cur=newRx(); tab="in"; render(); sync();
+  }catch(e){toast(e.status===400?"Sai tên đăng nhập hoặc mật khẩu":e.msg)}}
+function signOut(msg){
+  if(sess&&!waiting()) localStorage.removeItem("kiemdon.v2."+sess.uid);
+  sess=null;localStorage.removeItem(SKEY);db=blank();ui={pw:null,name:null,f:{}};flt={from:"",to:"",khoa:"",bs:"",ds:"",pending:false};tab="in";render();if(msg)toast(msg)}
+const toRow=r=>({id:r.id,date:r.date,code:r.code,khoa:r.khoa,bs:r.bs,age:r.age===""?null:Math.round(+r.age),nd:r.nd===""?null:Math.round(+r.nd),errs:r.errs,deleted:!!r.deleted});
+const fromRow=x=>({...x,age:x.age??"",nd:x.nd??""});
+async function push(){
+  const uid=sess.uid, batch=db.rx.filter(r=>r.dirty).map(r=>({r,v:r.dirty,row:toRow(r)})); let bad="";
+  const send=rows=>call("/rest/v1/rx?on_conflict=id",{method:"POST",body:rows,headers:{Prefer:"resolution=merge-duplicates,return=minimal"}});
+  const done=b=>{const x=db.rx.find(r=>r.id===b.r.id);if(x&&x.dirty===b.v)x.dirty=0};
+  for(let i=0;i<batch.length;i+=100){const part=batch.slice(i,i+100);
+    try{await send(part.map(b=>b.row));if(!sess||sess.uid!==uid)return;part.forEach(done)}
+    catch(e){if(e.net||e.status===401)throw e;
+      for(const b of part){try{await send([b.row]);done(b)}catch(e2){if(e2.net)throw e2;bad=b.r.code+": "+e2.msg}}}
+    save()}
+  if(bad) toast("Chưa gửi được "+bad)}
+async function pull(){
+  const uid=sess.uid;
+  const lists=await call("/rest/v1/lists?select=*&order=id"), people=await call("/rest/v1/profiles?select=*&order=ds_code");
+  const from=db.since?new Date(Date.parse(db.since)-600000).toISOString():"1970-01-01T00:00:00Z", got=[];
+  for(let off=0;;off+=1000){const p=await call(`/rest/v1/rx?select=*&updated_at=gt.${from}&order=updated_at,id&limit=1000&offset=${off}`);got.push(...p);if(p.length<1000)break}
+  if(!sess||sess.uid!==uid) return;
+  db.lists=lists;db.people=people;
+  const at=new Map(db.rx.map((r,i)=>[r.id,i]));
+  for(const x of got){const i=at.get(x.id);
+    if(i===undefined) db.rx.push(fromRow(x)); else if(!db.rx[i].dirty) db.rx[i]=fromRow(x);
+    if(!db.since||Date.parse(x.updated_at)>Date.parse(db.since)) db.since=x.updated_at}
+  save()}
+async function sync(){
+  if(!sess||broken) return; if(syncing){again=true;return}
+  syncing=true; net="Đang đồng bộ"; head();
+  try{
+    const p=await call(`/rest/v1/profiles?id=eq.${sess.uid}&select=*`);
+    if(!p.length||!p[0].active){signOut("Tài khoản đã bị khóa");return}
+    sess.me=p[0];keepSess();
+    await push(); if(sess) await pull(); net=sess&&waiting()?"Còn đơn chưa gửi":"Đã đồng bộ";
+  }catch(e){
+    if(e.net) net="Ngoại tuyến";
+    else if(e.status===400||e.status===401){signOut("Phiên đăng nhập hết hạn. Đăng nhập lại.")}
+    else{net="Lỗi đồng bộ";toast(e.msg)}
+  }finally{syncing=false}
+  if(sess&&!cur.id&&cur.auto) cur.code=nextCode(cur.date);
+  const a=document.activeElement;
+  if(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)) head(); else render();
+  if(again){again=false;sync()}}
+async function admin(body,ok){
+  try{await call("/functions/v1/admin-users",{method:"POST",body});toast(ok);ui={pw:null,name:null,f:{}};document.activeElement.blur();await sync();render()}
+  catch(e){toast(e.msg)}}
+async function listWrite(method,path,body){
+  try{await call(path,{method,body,headers:{Prefer:"return=minimal"}});ui.f={};document.activeElement.blur();await sync();render()}
+  catch(e){toast(e.status===409?"Tên này đã có":e.msg)}}
 const newErr=()=>({type:"",drug:"",desc:"",sev:"",act:"",prop:"",resp:"Chưa phản hồi",why:"",out:""});
 function newRx(){const d=today();return{id:null,date:d,code:nextCode(d),auto:true,khoa:db.last.khoa,bs:db.last.bs,age:"",nd:"",errs:[]}}
-let cur=newRx(), tab="in", flt={from:"",to:"",khoa:"",bs:"",pending:false}, shown=50;
+let cur=sess?newRx():null, tab="in", flt={from:"",to:"",khoa:"",bs:"",ds:"",pending:false}, shown=50;
 const opts=(list,v,ph)=>`<option value="">${ph}</option>`+[...new Set(v&&!list.includes(v)?[...list,v]:list)].map(x=>`<option${x===v?" selected":""}>${esc(x)}</option>`).join("");
 const chips=(list,v,i,f)=>`<div class="chips">${list.map(x=>`<button type="button" data-chip="${i}" data-f="${f}" class="${x===v?"on":""}">${esc(x)}</button>`).join("")}</div>`;
 function vIn(){
   return `<div class="row"><div><label>Ngày kiểm</label><input type="date" data-rx="date" value="${cur.date}"></div>
   <div><label>Mã đơn</label><input data-rx="code" value="${esc(cur.code)}"></div></div>
-  <div class="row"><div><label>Phòng khám</label><select data-rx="khoa">${opts(db.cfg.khoa,cur.khoa,"Chọn")}</select></div>
-  <div><label>Bác sĩ kê đơn</label><select data-rx="bs">${opts(db.cfg.bs,cur.bs,"Chọn")}</select></div></div>
+  <div class="row"><div><label>Phòng khám</label><select data-rx="khoa">${opts(L("khoa"),cur.khoa,"Chọn")}</select></div>
+  <div><label>Bác sĩ kê đơn</label><select data-rx="bs">${opts(L("bs"),cur.bs,"Chọn")}</select></div></div>
   <div class="row"><div><label>Tuổi</label><input type="number" inputmode="numeric" min="0" data-rx="age" value="${esc(cur.age)}"></div>
   <div><label>Số thuốc</label><input type="number" inputmode="numeric" min="0" data-rx="nd" value="${esc(cur.nd)}"></div></div>
   ${cur.errs.map((e,i)=>`<div class="card"><h3>Sai sót ${i+1}<button class="warn" data-del="${i}">Bỏ</button></h3>
@@ -96,9 +185,9 @@ function vIn(){
   ${cur.id?'<button class="warn" data-a="delrx">Xóa đơn này</button><button class="alt" data-a="cancel">Hủy sửa</button>':""}
   <div class="note">Không ghi họ tên, số thẻ BHYT, địa chỉ người bệnh.</div>`}
 function vList(){
-  const l=db.rx.filter(r=>!flt.pending||r.errs.some(e=>e.resp==="Chưa phản hồi")).slice().sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id);
+  const l=live().filter(r=>!flt.pending||r.errs.some(e=>e.resp==="Chưa phản hồi")).slice().sort((a,b)=>b.date.localeCompare(a.date)||b.code.localeCompare(a.code));
   return `<div class="chips"><button data-a="pend" class="${flt.pending?"on":""}">Chỉ đơn chờ bác sĩ phản hồi</button></div>`+
-  (l.slice(0,shown).map(r=>`<div class="card" data-open="${r.id}"><div class="item"><div><b>${esc(r.code)}</b><br><small>${vn(r.date)} · ${esc(r.khoa)} · ${esc(r.bs)}</small></div>
+  (l.slice(0,shown).map(r=>`<div class="card" data-open="${r.id}"><div class="item"><div><b>${esc(r.code)}</b><br><small>${vn(r.date)} · ${esc(r.khoa)} · ${esc(r.bs)}${isAdmin()?" · "+esc(dsOf(r.owner)):""}${r.dirty?" · chưa gửi":""}</small></div>
   <span class="tag ${r.errs.length?"e":""}">${r.errs.length?r.errs.length+" sai sót":"Đúng"}</span></div></div>`).join("")||"<p>Chưa có đơn nào.</p>")+
   (l.length>shown?'<button class="alt" data-a="more">Xem thêm</button>':"")}
 function stats(list){
@@ -106,32 +195,46 @@ function stats(list){
   const ag=c(RESP[0]), pa=c(RESP[1]), no=c(RESP[2]), den=ag+pa+no;
   return{rx:list.length,bad:list.filter(r=>r.errs.length).length,n:errs.length,errs,agree:den?ag/den:null,agree2:den?(ag+pa)/den:null}}
 const pct=v=>v==null?"–":(v*100).toFixed(1).replace(".",",")+"%";
-const filtered=()=>db.rx.filter(r=>(!flt.from||r.date>=flt.from)&&(!flt.to||r.date<=flt.to)&&(!flt.khoa||r.khoa===flt.khoa)&&(!flt.bs||r.bs===flt.bs));
+const filtered=()=>live().filter(r=>(!flt.ds||r.owner===flt.ds)&&(!flt.from||r.date>=flt.from)&&(!flt.to||r.date<=flt.to)&&(!flt.khoa||r.khoa===flt.khoa)&&(!flt.bs||r.bs===flt.bs));
 function vSum(){
   const l=filtered(), s=stats(l), by=TYPES.map(t=>{const x=s.errs.filter(e=>e.type===t);return[t,x.length,x.filter(e=>e.resp===RESP[0]).length]}).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]);
   const docs=[...new Set(l.map(r=>r.bs).filter(Boolean))].sort();
-  return `<div class="row"><div><label>Từ ngày</label><input type="date" data-flt="from" value="${flt.from}"></div><div><label>Đến ngày</label><input type="date" data-flt="to" value="${flt.to}"></div></div>
-  <div class="row"><div><label>Phòng khám</label><select data-flt="khoa">${opts(db.cfg.khoa,flt.khoa,"Tất cả")}</select></div><div><label>Bác sĩ</label><select data-flt="bs">${opts(db.cfg.bs,flt.bs,"Tất cả")}</select></div></div>
+  return (isAdmin()?`<label>Dược sĩ</label><select data-flt="ds"><option value="">Tất cả</option>${db.people.map(p=>`<option value="${p.id}"${p.id===flt.ds?" selected":""}>${esc(p.ds_code+" "+p.full_name)}</option>`).join("")}</select>`:"")+`<div class="row"><div><label>Từ ngày</label><input type="date" data-flt="from" value="${flt.from}"></div><div><label>Đến ngày</label><input type="date" data-flt="to" value="${flt.to}"></div></div>
+  <div class="row"><div><label>Phòng khám</label><select data-flt="khoa">${opts(L("khoa"),flt.khoa,"Tất cả")}</select></div><div><label>Bác sĩ</label><select data-flt="bs">${opts(L("bs"),flt.bs,"Tất cả")}</select></div></div>
   <div class="kpis" style="margin-top:12px">${[["Đơn đã kiểm",s.rx],["Đơn có sai sót",s.bad],["% đơn có sai sót",pct(s.rx?s.bad/s.rx:null)],["Tổng số sai sót",s.n],["% bác sĩ đồng ý",pct(s.agree)],["% đồng ý (gồm một phần)",pct(s.agree2)]].map(k=>`<div class="kpi"><b>${k[1]}</b><span>${k[0]}</span></div>`).join("")}</div>
   <div class="card"><h3>% trên tổng số sai sót</h3>${by.map(([t,n,a])=>`<div class="bar"><div><span>${esc(t)}</span><b>${n} · ${pct(n/s.n)}</b></div><i style="width:${n/s.n*100}%"></i><small>Bác sĩ đồng ý hoàn toàn: ${a}/${n}</small></div>`).join("")||"<p>Chưa có sai sót.</p>"}</div>
+  ${isAdmin()?`<div class="card"><h3>Theo dược sĩ</h3><table><tr><th>DS</th><th>Đơn</th><th>Sai sót</th><th>% đồng ý</th></tr>${db.people.map(p=>{const x=stats(l.filter(r=>r.owner===p.id));return x.rx?`<tr><td>${esc(p.ds_code)}</td><td>${x.rx}</td><td>${x.n}</td><td>${pct(x.agree)}</td></tr>`:""}).join("")}</table></div>`:""}
   <div class="card"><h3>Theo bác sĩ</h3><table><tr><th>Bác sĩ</th><th>Đơn</th><th>Sai sót</th><th>% đồng ý</th></tr>${docs.map(d=>{const x=stats(l.filter(r=>r.bs===d));return`<tr><td>${esc(d)}</td><td>${x.rx}</td><td>${x.n}</td><td>${pct(x.agree)}</td></tr>`}).join("")}</table></div>`}
+const fld=(k,label,type="text")=>`<label>${label}</label><input type="${type}" data-ui="${k}" value="${esc(ui.f[k]||"")}" autocomplete="${type==="password"?"new-password":"off"}" autocapitalize="off">`;
+function vLogin(){return `<label>Tên đăng nhập</label><input id="u" autocomplete="username" autocapitalize="off">
+  <label>Mật khẩu</label><input id="p" type="password" autocomplete="current-password">
+  <button data-a="login">Đăng nhập</button><div class="note">Tài khoản do admin Khoa Dược cấp. Lần đăng nhập đầu cần có mạng.</div>`}
+function listCard(kind,title){return `<div class="card"><h3>${title}</h3>${db.lists.filter(x=>x.kind===kind).map(x=>`<div class="li"><span class="${x.active?"":"off"}">${esc(x.name)}</span><span class="mini"><button class="alt" data-ren="${x.id}">Sửa</button><button class="alt" data-tog="${x.id}">${x.active?"Ngừng":"Dùng lại"}</button></span></div>`).join("")}
+  <div class="add"><div style="flex:1">${fld("new_"+kind,"Thêm mới")}</div><button data-new="${kind}">Thêm</button></div></div>`}
+function peopleCard(){return `<div class="card"><h3>Dược sĩ</h3>${db.people.filter(p=>p.role==="ds").map(p=>`<div style="border-bottom:1px solid #e3e8ee;padding:8px 0"><div class="${p.active?"":"off"}"><b>${esc(p.ds_code)}</b> ${esc(p.full_name)} <small>(${esc(p.username)})</small></div>
+  <div class="mini"><button class="alt" data-nm="${p.id}">Sửa tên</button><button class="alt" data-pw="${p.id}">Đặt lại mật khẩu</button><button class="${p.active?"warn":"alt"}" data-lock="${p.id}">${p.active?"Khóa":"Mở khóa"}</button></div>
+  ${ui.pw===p.id?fld("rpw","Mật khẩu mới (từ 8 ký tự)","password")+`<button data-a="setpw">Lưu mật khẩu</button>`:""}
+  ${ui.name===p.id?fld("rname","Họ tên")+`<button data-a="setname">Lưu tên</button>`:""}</div>`).join("")||"<p>Chưa có dược sĩ.</p>"}
+  <h3 style="margin-top:14px">Thêm dược sĩ</h3>${fld("username","Tên đăng nhập (không dấu, ví dụ ds01)")}${fld("ds_code","Mã DS (ví dụ DS01)")}${fld("full_name","Họ tên")}${fld("password","Mật khẩu (từ 8 ký tự)","password")}<button data-a="mkds">Tạo tài khoản</button></div>`}
 function vCfg(){
-  const un=db.rx.filter(r=>r.ts>db.backup).length;
-  return `${broken?'<div class="note">Dữ liệu cũ trên máy bị lỗi đọc. Hãy phục hồi từ file sao lưu.</div>':""}
-  <label>Mã người duyệt trên máy này (mỗi dược sĩ một mã)</label><input data-cfg="ds" value="${esc(db.cfg.ds)}">
-  <label>Bác sĩ (mỗi dòng một mã hoặc tên)</label><textarea rows="5" data-cfg="bs">${esc(db.cfg.bs.join("\n"))}</textarea>
-  <label>Phòng khám (mỗi dòng một phòng)</label><textarea rows="5" data-cfg="khoa">${esc(db.cfg.khoa.join("\n"))}</textarea>
-  <div class="card"><h3>Dữ liệu</h3><p>${db.rx.length} đơn trên máy. <b>${un}</b> đơn chưa sao lưu.</p>
-  <button data-a="xlsx">Xuất Excel (theo bộ lọc ở Tổng hợp)</button>
-  <button class="alt" data-a="bk">Sao lưu toàn bộ</button>
-  <button class="alt" data-a="rs">Phục hồi từ file sao lưu</button><input type="file" id="file" accept=".json,application/json" hidden></div>
-  <div class="note">Dữ liệu chỉ nằm trên điện thoại này. Xóa dữ liệu trình duyệt, gỡ app hoặc mất máy là mất. Sao lưu cuối mỗi buổi.</div>`}
+  const old=(load(OLD)||{}).rx||[];
+  return `<div class="card"><h3>${esc(me().ds_code)} ${esc(me().full_name)}</h3><p>${isAdmin()?"Admin":"Dược sĩ"} · ${waiting()} đơn chờ gửi · ${net||"Chưa đồng bộ"}</p>
+  <button data-a="sync">Đồng bộ ngay</button></div>
+  ${isAdmin()?peopleCard()+listCard("bs","Bác sĩ")+listCard("khoa","Phòng khám"):""}
+  <div class="card"><h3>Dữ liệu</h3><button data-a="xlsx">Xuất Excel (theo bộ lọc ở Tổng hợp)</button>
+  <button class="alt" data-a="bk">Tải bản sao lưu</button>
+  ${old.length?`<button class="alt" data-a="old">Đưa ${old.length} đơn từ bản cũ vào tài khoản này</button>`:""}</div>
+  <div class="card"><h3>Tài khoản</h3>${fld("mypw","Mật khẩu mới (từ 8 ký tự)","password")}<button class="alt" data-a="mypw">Đổi mật khẩu của tôi</button><button class="warn" data-a="out">Đăng xuất</button></div>`}
 const TABS=[["in","Nhập đơn",'<path d="M12 5v14M5 12h14"/>',vIn],["list","Đã kiểm",'<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',vList],["sum","Tổng hợp",'<path d="M5 20V10M12 20V4M19 20v-7"/>',vSum],["cfg","Cài đặt",'<path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/>',vCfg]];
+function head(){
+  if(!sess){$("#title").textContent="Kiểm đơn ngoại trú";$("#sub").textContent="Đăng nhập";return}
+  $("#title").textContent=tab==="in"&&cur.id?"Sửa đơn":TABS.find(x=>x[0]===tab)[1];
+  const d=live().filter(r=>r.owner===sess.uid&&r.date===today()).length, w=waiting();
+  $("#sub").textContent=`${me().ds_code} · hôm nay ${d} đơn · ${w?w+" chờ gửi":net||"chưa đồng bộ"}${w&&net==="Ngoại tuyến"?" (ngoại tuyến)":""}`}
 function render(){
-  const t=TABS.find(x=>x[0]===tab);
-  $("#title").textContent=tab==="in"&&cur.id?"Sửa đơn":t[1];
-  const d=db.rx.filter(r=>r.date===today()).length; $("#sub").textContent=`${db.cfg.ds} · hôm nay ${d} đơn`;
-  $("#main").innerHTML=t[3]();
+  head(); $("#nav").style.display=sess?"flex":"none";
+  if(!sess){$("#main").innerHTML=vLogin();return}
+  $("#main").innerHTML=TABS.find(x=>x[0]===tab)[3]();
   $("#nav").innerHTML=TABS.map(x=>`<button data-tab="${x[0]}" class="${x[0]===tab?"on":""}"><svg viewBox="0 0 24 24">${x[2]}</svg>${x[1]}</button>`).join("");
 }
 function saveRx(){
@@ -139,12 +242,12 @@ function saveRx(){
   if(!cur.bs||!cur.khoa) return toast("Chọn phòng khám và bác sĩ");
   for(const [i,e] of cur.errs.entries()) if(!e.type||!e.sev||!e.act||!e.resp) return toast(`Sai sót ${i+1}: thiếu loại, mức độ hoặc biện pháp`);
   const code=cur.code.trim();
-  if(db.rx.some(r=>r.code===code&&r.id!==cur.id)) return toast("Mã đơn này đã có. Mở đơn cũ ở tab Đã kiểm để sửa.");
-  const rec={...cur,code,ts:Date.now(),id:cur.id||Date.now()}; delete rec.auto;
+  if(live().some(r=>r.code===code&&r.id!==cur.id&&r.owner===(cur.owner||sess.uid))) return toast("Mã đơn này đã có. Mở đơn cũ ở tab Đã kiểm để sửa.");
+  const rec={...cur,code,owner:cur.owner||sess.uid,dirty:Date.now(),id:cur.id||crypto.randomUUID()}; delete rec.auto;
   const before=db.rx.slice(), i=db.rx.findIndex(r=>r.id===rec.id);
   i<0?db.rx.push(rec):db.rx[i]=rec; db.last={khoa:cur.khoa,bs:cur.bs};
   if(!save()){db.rx=before;return}
-  const edited=!!cur.id; cur=newRx(); if(edited) tab="list"; toast("Đã lưu "+code); render(); scrollTo(0,0);
+  const edited=!!cur.id; cur=newRx(); if(edited) tab="list"; toast("Đã lưu "+code); document.activeElement.blur(); render(); scrollTo(0,0); sync();
 }
 async function give(blob,name){
   const f=new File([blob],name,{type:blob.type});
@@ -152,57 +255,64 @@ async function give(blob,name){
     try{await navigator.share({files:[f]});return true}catch(e){if(e.name==="AbortError")return false}}
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();return true}
 function exportXlsx(){
-  const l=filtered().slice().sort((a,b)=>a.date.localeCompare(b.date)||a.id-b.id);
+  const l=filtered().slice().sort((a,b)=>a.date.localeCompare(b.date)||a.code.localeCompare(b.code));
   if(!l.length) return toast("Không có đơn trong khoảng lọc");
   const rows=[HEAD];
   for(const r of l) for(const e of (r.errs.length?r.errs:[{type:NO}])){
     const [y,m,d]=r.date.split("-").map(Number);
-    rows.push([{t:"n",v:(Date.UTC(y,m-1,d)-Date.UTC(1899,11,30))/864e5,z:"dd/mm/yyyy"},r.code,r.khoa,r.bs,r.age===""?"":+r.age,r.nd===""?"":+r.nd,e.type,e.drug||"",e.desc||"",e.sev||"",e.act||"",e.prop||"",e.resp||"",e.why||"",e.out||"",r.code.match(/^(.*)-\d{6}-\d+$/)?.[1]||db.cfg.ds]);
+    rows.push([{t:"n",v:(Date.UTC(y,m-1,d)-Date.UTC(1899,11,30))/864e5,z:"dd/mm/yyyy"},r.code,r.khoa,r.bs,r.age===""?"":+r.age,r.nd===""?"":+r.nd,e.type,e.drug||"",e.desc||"",e.sev||"",e.act||"",e.prop||"",e.resp||"",e.why||"",e.out||"",dsOf(r.owner)]);
   }
   const ws=XLSX.utils.aoa_to_sheet(rows); ws["!cols"]=HEAD.map(()=>({wch:18}));
   const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,"XuatDuLieu");
-  give(new Blob([XLSX.write(wb,{type:"array",bookType:"xlsx"})],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),`kiemdon_${db.cfg.ds}_${today()}.xlsx`);
+  give(new Blob([XLSX.write(wb,{type:"array",bookType:"xlsx"})],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),`kiemdon_${me().ds_code}_${today()}.xlsx`);
 }
 document.addEventListener("click",async ev=>{
   const b=ev.target.closest("button,[data-open]"); if(!b) return; const d=b.dataset;
-  if(d.tab){tab=d.tab;render();scrollTo(0,0)}
-  else if(d.open){cur=JSON.parse(JSON.stringify(db.rx.find(r=>r.id==d.open)));tab="in";render();scrollTo(0,0)}
+  if(d.a==="login") login($("#u").value,$("#p").value);
+  else if(!sess) return;
+  else if(d.tab){tab=d.tab;render();scrollTo(0,0)}
+  else if(d.open){cur=JSON.parse(JSON.stringify(db.rx.find(r=>r.id===d.open)));tab="in";render();scrollTo(0,0)}
   else if(d.chip!==undefined){cur.errs[d.chip][d.f]=b.textContent;b.parentNode.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b))}
   else if(d.del!==undefined){if(confirm("Bỏ sai sót này?")){cur.errs.splice(+d.del,1);render()}}
   else if(d.a==="add"){cur.errs.push(newErr());render();[...document.querySelectorAll("#main .card")].pop().scrollIntoView({block:"center"})}
   else if(d.a==="save") saveRx();
   else if(d.a==="cancel"){cur=newRx();tab="list";render()}
-  else if(d.a==="delrx"){if(confirm("Xóa hẳn đơn "+cur.code+"?")){db.rx=db.rx.filter(r=>r.id!==cur.id);save();cur=newRx();tab="list";render()}}
+  else if(d.a==="delrx"){if(confirm("Xóa đơn "+cur.code+"?")){const x=db.rx.find(r=>r.id===cur.id);x.deleted=true;x.dirty=Date.now();save();cur=newRx();tab="list";render();sync()}}
   else if(d.a==="pend"){flt.pending=!flt.pending;render()}
   else if(d.a==="more"){shown+=50;render()}
   else if(d.a==="xlsx") exportXlsx();
-  else if(d.a==="bk"){if(await give(new Blob([JSON.stringify(db)],{type:"application/json"}),`saoluu_kiemdon_${db.cfg.ds}_${today()}.json`)){db.backup=Date.now();save();render()}}
-  else if(d.a==="rs") $("#file").click();
+  else if(d.a==="bk") give(new Blob([JSON.stringify({rx:db.rx,lists:db.lists})],{type:"application/json"}),`saoluu_kiemdon_${me().ds_code}_${today()}.json`);
+  else if(d.a==="sync") sync();
+  else if(d.a==="out"){if(confirm(waiting()?`Còn ${waiting()} đơn chưa gửi, sẽ giữ trên máy này tới lần đăng nhập sau. Đăng xuất?`:"Đăng xuất?"))signOut()}
+  else if(d.a==="mypw"){const p=ui.f.mypw||"";if(p.length<8)return toast("Mật khẩu tối thiểu 8 ký tự");
+    try{await call("/auth/v1/user",{method:"PUT",body:{password:p}});ui.f={};render();toast("Đã đổi mật khẩu")}catch(e){toast(e.msg)}}
+  else if(d.a==="old"){const o=load(OLD);if(!o||!confirm(`Đưa ${o.rx.length} đơn của bản cũ vào tài khoản ${me().ds_code}?`))return;
+    for(const r of o.rx)db.rx.push({id:crypto.randomUUID(),owner:sess.uid,date:r.date,code:r.code,khoa:r.khoa,bs:r.bs,age:r.age,nd:r.nd,errs:r.errs,dirty:Date.now()});
+    if(save()){localStorage.removeItem(OLD);render();sync()}}
+  else if(d.new){const n=(ui.f["new_"+d.new]||"").trim();if(!n)return toast("Gõ tên trước khi bấm Thêm");listWrite("POST","/rest/v1/lists",{kind:d.new,name:n})}
+  else if(d.ren){const x=db.lists.find(x=>x.id==d.ren),n=(prompt("Tên mới (đơn đã nhập giữ tên cũ)",x.name)||"").trim();if(n&&n!==x.name)listWrite("PATCH","/rest/v1/lists?id=eq."+x.id,{name:n})}
+  else if(d.tog){const x=db.lists.find(x=>x.id==d.tog);listWrite("PATCH","/rest/v1/lists?id=eq."+x.id,{active:!x.active})}
+  else if(d.pw){ui.pw=ui.pw===d.pw?null:d.pw;ui.name=null;ui.f.rpw="";render()}
+  else if(d.nm){ui.name=ui.name===d.nm?null:d.nm;ui.pw=null;ui.f.rname=db.people.find(p=>p.id===d.nm).full_name;render()}
+  else if(d.lock){const p=db.people.find(p=>p.id===d.lock);if(confirm((p.active?"Khóa ":"Mở khóa ")+p.ds_code+"?"))admin({action:"update",id:p.id,active:!p.active},"Đã cập nhật")}
+  else if(d.a==="setpw"){if((ui.f.rpw||"").length<8)return toast("Mật khẩu tối thiểu 8 ký tự");admin({action:"update",id:ui.pw,password:ui.f.rpw},"Đã đặt lại mật khẩu")}
+  else if(d.a==="setname") admin({action:"update",id:ui.name,full_name:ui.f.rname||""},"Đã sửa tên");
+  else if(d.a==="mkds") admin({action:"create",username:ui.f.username,ds_code:ui.f.ds_code,full_name:ui.f.full_name,password:ui.f.password},"Đã tạo tài khoản");
 });
+document.addEventListener("keydown",ev=>{if(ev.key==="Enter"&&ev.target.id==="p")login($("#u").value,$("#p").value)});
 document.addEventListener("input",ev=>{
   const x=ev.target,d=x.dataset;
-  if(d.rx){cur[d.rx]=x.value; if(d.rx==="code")cur.auto=false;
+  if(d.ui) ui.f[d.ui]=x.value;
+  else if(d.rx){cur[d.rx]=x.value; if(d.rx==="code")cur.auto=false;
     if(d.rx==="date"&&cur.auto&&!cur.id&&x.value){cur.code=nextCode(x.value);$('[data-rx="code"]').value=cur.code}}
   else if(d.e!==undefined) cur.errs[d.e][d.f]=x.value;
 });
-document.addEventListener("change",async ev=>{
-  const x=ev.target,d=x.dataset;
-  if(d.flt){flt[d.flt]=x.value;render()}
-  else if(d.cfg){
-    if(d.cfg==="ds") db.cfg.ds=x.value.trim()||"DS01"; else db.cfg[d.cfg]=[...new Set(x.value.split("\n").map(s=>s.trim()).filter(Boolean))];
-    save(); if(!cur.id){cur.code=nextCode(cur.date);cur.auto=true}}
-  else if(x.id==="file"&&x.files[0]){
-    try{const n=JSON.parse(await x.files[0].text());
-      if(!Array.isArray(n.rx)||!n.rx.every(r=>r&&typeof r.code==="string"&&/^\d{4}-\d\d-\d\d$/.test(r.date)&&Array.isArray(r.errs)&&Number.isFinite(r.id))) throw 0;
-      if(!confirm(`Gộp ${n.rx.length} đơn trong file vào máy? Đơn trùng mã giữ bản đang có.`)) return;
-      const have=new Set(db.rx.map(r=>r.code)); db.rx.push(...n.rx.filter(r=>!have.has(r.code)));
-      if(broken&&n.cfg) db.cfg=n.cfg;
-      broken=false; save(); cur=newRx(); render(); toast("Đã phục hồi")
-    }catch(e){toast("File không đúng định dạng sao lưu")}
-    x.value="";
-  }
-});
+document.addEventListener("change",ev=>{const x=ev.target,d=x.dataset;if(d.flt){flt[d.flt]=x.value;render()}});
+addEventListener("online",sync);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)sync()});
+setInterval(()=>{if(!document.hidden)sync()},60000);
 if(navigator.storage&&navigator.storage.persist) navigator.storage.persist();
 if("serviceWorker" in navigator&&location.protocol==="https:") navigator.serviceWorker.register("sw.js");
 render();
+sync();
 </script></body></html>
