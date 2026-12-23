@@ -150,7 +150,7 @@ async function register(){
 function signOut(msg){
   if(sess&&!waiting()) localStorage.removeItem("kiemdon.v2."+sess.uid);
   sess=null;localStorage.removeItem(SKEY);db=blank();ui={pw:null,name:null,f:{}};flt={from:"",to:"",khoa:"",bs:"",ds:"",pending:false};tab="in";render();if(msg)toast(msg)}
-const toRow=r=>({id:r.id,rx_code:(r.rx_code||"").trim(),date:r.date,code:r.code,khoa:r.khoa,bs:r.bs,age:r.age===""?null:Math.round(+r.age),nd:r.nd===""?null:Math.round(+r.nd),errs:r.errs,deleted:!!r.deleted,abx:r.abx??null,bhyt:r.bhyt??null,saved:+r.saved||0});
+const toRow=r=>({id:r.id,rx_code:(r.rx_code||"").trim(),date:r.date,code:r.code,khoa:r.khoa,bs:r.bs,age:r.age===""?null:Math.round(+r.age),age_u:r.age_u==="m"?"m":"y",nd:r.nd===""?null:Math.round(+r.nd),errs:r.errs,deleted:!!r.deleted,abx:r.abx??null,bhyt:r.bhyt??null,saved:+r.saved||0});
 const fromRow=x=>({...x,age:x.age??"",nd:x.nd??""});
 // ---- prescription code: PharmacistName-ddmmyy-NNN ----
 const slug=t=>String(t||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/đ/g,"d").replace(/Đ/g,"D").split(/\s+/).filter(w=>w&&!/\.$|^(ds|ths|ts|bs|cki|ckii)$/i.test(w)).map(w=>w.replace(/[^A-Za-z0-9]/g,"")).join("").slice(0,28);
@@ -267,7 +267,7 @@ async function listWrite(method,path,body,headers={Prefer:"return=minimal"}){
   try{await call(path,{method,body,headers});ui.f={};document.activeElement.blur();await sync();render()}
   catch(e){toast(e.status===409?"Tên này đã có":e.msg)}}
 const newErr=()=>({type:"",drug:"",desc:"",sev:"",act:"",prop:"",resp:"Chưa phản hồi",why:"",out:""});
-function newRx(){const d=today();return{id:null,date:d,code:nextCode(d),auto:true,rx_code:nextRxCode(d),rxAuto:true,abx:null,bhyt:null,saved:"",khoa:db.last.khoa,bs:db.last.bs,age:"",nd:"",errs:[]}}
+function newRx(){const d=today();return{id:null,date:d,code:nextCode(d),auto:true,age_u:"y",rx_code:nextRxCode(d),rxAuto:true,abx:null,bhyt:null,saved:"",khoa:db.last.khoa,bs:db.last.bs,age:"",nd:"",errs:[]}}
 let cur=sess?newRx():null, tab="in", flt={from:"",to:"",khoa:"",bs:"",ds:"",pending:false}, shown=50;
 const opts=(list,v,ph)=>`<option value="">${ph}</option>`+[...new Set(v&&!list.includes(v)?[...list,v]:list)].map(x=>`<option${x===v?" selected":""}>${esc(x)}</option>`).join("");
 const chips=(list,v,i,f)=>`<div class="chips">${list.map(x=>`<button type="button" data-chip="${i}" data-f="${f}" class="${x===v?"on":""}">${esc(x)}</button>`).join("")}</div>`;
@@ -277,7 +277,8 @@ function vIn(){
   <label>Mã đơn thuốc (trên đơn / HIS)</label><input data-rx="rx_code" maxlength="40" autocapitalize="characters" autocomplete="off" value="${esc(cur.rx_code||"")}">
   <div class="row"><div><label>Phòng khám</label><select data-rx="khoa">${opts(L("khoa"),cur.khoa,"Chọn")}</select></div>
   <div><label>Bác sĩ kê đơn</label><select data-rx="bs">${opts(L("bs"),cur.bs,"Chọn")}</select></div></div>
-  <div class="row"><div><label>Tuổi</label><input type="number" inputmode="numeric" min="0" data-rx="age" value="${esc(cur.age)}"></div>
+  <div class="row"><div><label>Tuổi (${cur.age_u==="m"?"tháng":"năm"})</label><input type="number" inputmode="numeric" min="0" data-rx="age" value="${esc(cur.age)}">
+  <div class="chips">${[["y","Năm"],["m","Tháng"]].map(([v,t])=>`<button type="button" data-au="${v}" class="${(cur.age_u||"y")===v?"on":""}">${t}</button>`).join("")}</div></div>
   <div><label>Số thuốc</label><input type="number" inputmode="numeric" min="0" data-rx="nd" value="${esc(cur.nd)}"></div></div>
   <div class="row">${flagBox("abx","Đơn có kháng sinh")}${flagBox("bhyt","Đơn BHYT")}</div>
   ${cur.errs.map((e,i)=>`<div class="card"><h3>Sai sót ${i+1}<button class="warn" data-del="${i}">Bỏ</button></h3>
@@ -352,7 +353,7 @@ function vHelp(){
   const sec=(t,items,open)=>`<details class="card"${open?" open":""}><summary>${t}</summary><ol>${items.map(x=>`<li>${x}</li>`).join("")}</ol></details>`;
   return sec("Cài app lên điện thoại",["iPhone: mở link bằng Safari, chọn Chia sẻ, rồi \"Thêm vào MH chính\".","Android: mở link bằng Chrome, chọn menu ⋮, rồi \"Thêm vào màn hình chính\".","Đăng nhập lần đầu khi có mạng."],true)+
   sec("Đăng ký tài khoản",["Ở màn hình đăng nhập, bấm \"Đăng ký tài khoản dược sĩ\".","Nhập họ tên, tên đăng nhập không dấu, mật khẩu từ 8 ký tự.","Chờ admin duyệt, sau đó đăng nhập.","Quên mật khẩu: nhờ admin đặt lại."])+
-  sec("Nhập đơn",["Tab Nhập đơn: kiểm tra ngày, chọn phòng khám và bác sĩ. Mã đơn tự sinh.","Mã đơn thuốc: app tự điền Tên DS-ngày nhập-số thứ tự. Cần đối chiếu với HIS thì sửa thành mã trên đơn, nếu đơn vị cho phép.","Bác sĩ không đồng ý hoặc chỉ đồng ý một phần: bấm \"+ Chụp hoặc chọn ảnh\", kéo ngón tay che thông tin người bệnh, đánh dấu xác nhận, rồi Lưu ảnh và Lưu đơn.","Đơn không có sai sót: bấm \"Đơn đúng – lưu\".","Đơn có nhiều sai sót: bấm \"+ Chọn nhiều sai sót một lần\", tích các loại, chọn mức độ, biện pháp, phản hồi chung nếu giống nhau, rồi bấm Thêm.","Mỗi sai sót thành một khung để ghi riêng thuốc liên quan và chỉnh lại nếu khác nhau.","Hai thuốc cùng một loại sai sót: bấm \"+ Thêm một sai sót\".","Chọn Có hoặc Không cho đơn có kháng sinh và đơn BHYT.","Bác sĩ đồng ý: ghi tiền thuốc giảm được, bằng tiền thuốc trước can thiệp trừ sau can thiệp.","Bấm Lưu đơn."])+
+  sec("Nhập đơn",["Tab Nhập đơn: kiểm tra ngày, chọn phòng khám và bác sĩ. Mã đơn tự sinh.","Tuổi: chọn Năm hoặc Tháng rồi nhập số. Trẻ dưới 72 tháng ghi theo tháng.","Mã đơn thuốc: app tự điền Tên DS-ngày nhập-số thứ tự. Cần đối chiếu với HIS thì sửa thành mã trên đơn, nếu đơn vị cho phép.","Bác sĩ không đồng ý hoặc chỉ đồng ý một phần: bấm \"+ Chụp hoặc chọn ảnh\", kéo ngón tay che thông tin người bệnh, đánh dấu xác nhận, rồi Lưu ảnh và Lưu đơn.","Đơn không có sai sót: bấm \"Đơn đúng – lưu\".","Đơn có nhiều sai sót: bấm \"+ Chọn nhiều sai sót một lần\", tích các loại, chọn mức độ, biện pháp, phản hồi chung nếu giống nhau, rồi bấm Thêm.","Mỗi sai sót thành một khung để ghi riêng thuốc liên quan và chỉnh lại nếu khác nhau.","Hai thuốc cùng một loại sai sót: bấm \"+ Thêm một sai sót\".","Chọn Có hoặc Không cho đơn có kháng sinh và đơn BHYT.","Bác sĩ đồng ý: ghi tiền thuốc giảm được, bằng tiền thuốc trước can thiệp trừ sau can thiệp.","Bấm Lưu đơn."])+
   sec("Cập nhật phản hồi bác sĩ, sửa, xóa",["Tab Đã kiểm: bấm \"Chỉ đơn chờ bác sĩ phản hồi\" để lọc.","Chạm vào đơn để mở, sửa phản hồi và kết quả, rồi lưu.","Đơn nhập nhầm: mở đơn, bấm \"Xóa đơn này\"."])+
   sec("Khi mất mạng",["Vẫn nhập và lưu được. Đầu màn hình báo số đơn chờ gửi.","Có mạng lại, mở app để gửi, hoặc vào Cài đặt bấm \"Đồng bộ ngay\".","Không xóa dữ liệu trình duyệt hay gỡ app khi còn đơn chờ gửi."])+
   sec("Tổng hợp, biểu đồ, xuất Excel",["Tab Tổng hợp và Biểu đồ: chọn khoảng ngày để xem.","Cài đặt, \"Xuất Excel\": sheet ThongKe là bảng thống kê; sheet XuatDuLieu là dữ liệu chi tiết; sheet MaDonThuoc để tra mã đơn thuốc.","Mã PCNE V9.1 tự gán theo loại sai sót. Lỗi thể thức đơn và điều kiện BHYT không thuộc PCNE nên ghi dấu \"-\"."])+
@@ -396,7 +397,7 @@ function vDash(){
   box("Phản hồi của bác sĩ",donut(resp.map(([t,n],i)=>[t,n,[C[1],C[0],C[2],C[0],C[1]][i],i>2?0.3:1]),s.n))+
   box("Đơn có sai sót theo phòng khám",hbars(group("khoa",v=>v||"?"),C[2]))+
   (isAdmin()?box("Đơn có sai sót theo dược sĩ kiểm",hbars(group("owner",dsOf),C[1])):"")}
-const VER="1.5";
+const VER="1.6";
 const about=()=>`<div class="about"><b>Kiểm soát đơn ngoại trú</b> · Phiên bản ${VER} (12/2026)<br>Trung tâm Y tế Khu vực Bình Long · Khoa Dược<br>ThS. DS. Nguyễn Quân Bình</div>`;
 const hero=()=>`<div class="hero">${document.querySelector("header .logo").outerHTML.replace('class="logo"','')}<div class="a">Trung tâm Y tế Khu vực Bình Long</div><div class="b">Khoa Dược</div><h1>Kiểm soát đơn ngoại trú</h1></div>`;
 const TABS=[["in","Nhập đơn",'<path d="M12 5v14M5 12h14"/>',vIn],["list","Đã kiểm",'<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',vList],["sum","Tổng hợp",'<path d="M5 20V10M12 20V4M19 20v-7"/>',vSum],["dash","Biểu đồ",'<path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/>',vDash],["acc","Tài khoản",'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>',vAcc],["help","Hướng dẫn",'<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.7M12 17h.01"/>',vHelp],["cfg","Cài đặt",'<path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/>',vCfg]];
@@ -416,6 +417,7 @@ function render(){
 function saveRx(){
   if(!cur.date||!cur.code.trim()) return toast("Thiếu ngày hoặc mã đơn");
   if(!cur.bs||!cur.khoa) return toast("Chọn phòng khám và bác sĩ");
+  if(cur.age!==""&&!(+cur.age>=0&&+cur.age<=(cur.age_u==="m"?1500:125))) return toast("Kiểm tra lại tuổi và đơn vị Năm / Tháng");
   if(cur.abx==null||cur.bhyt==null) return toast("Chọn đơn có kháng sinh, đơn BHYT: Có hoặc Không");
   for(const [i,e] of cur.errs.entries()) if(!e.type||!e.sev||!e.act||!e.resp) return toast(`Sai sót ${i+1}: thiếu loại, mức độ hoặc biện pháp`);
   const code=cur.code.trim();
@@ -497,13 +499,14 @@ function pickErrs(){
     for(const x of list)cur.errs.push({...newErr(),type:TYPES[+x.value],sev:o.querySelector("#p_sev").value,act:o.querySelector("#p_act").value,resp:o.querySelector("#p_resp").value||RESP[3]});
     o.remove();render();document.querySelector(`[data-e="${first}"]`).closest(".card").scrollIntoView({block:"start"});toast("Đã thêm "+list.length+" sai sót")}}
 document.addEventListener("click",ev=>{if(ev.target.closest('[data-a="multi"]'))pickErrs()});
+document.addEventListener("click",ev=>{const b=ev.target.closest("[data-au]");if(!b)return;cur.age_u=b.dataset.au;const y=scrollY;render();scrollTo(0,y)});
 function exportXlsx(){
   const l=filtered().slice().sort((a,b)=>a.date.localeCompare(b.date)||a.code.localeCompare(b.code));
   if(!l.length) return toast("Không có đơn trong khoảng lọc");
-  const rows=[[...HEAD,"Vấn đề PCNE","Nguyên nhân PCNE","Có kháng sinh","BHYT","Tiền thuốc giảm (đ)"]];
+  const rows=[[...HEAD,"Vấn đề PCNE","Nguyên nhân PCNE","Có kháng sinh","BHYT","Tiền thuốc giảm (đ)","Tuổi (tháng)"]];
   for(const r of l) for(const [k,e] of (r.errs.length?r.errs:[{type:NO}]).entries()){
     const [y,m,d]=r.date.split("-").map(Number);
-    rows.push([{t:"n",v:(Date.UTC(y,m-1,d)-Date.UTC(1899,11,30))/864e5,z:"dd/mm/yyyy"},r.code,r.khoa,r.bs,r.age===""?"":+r.age,r.nd===""?"":+r.nd,e.type,e.drug||"",e.desc||"",e.sev||"",e.act||"",e.prop||"",e.resp||"",e.why||"",e.out||"",dsOf(r.owner),...pcne(e.type),yn(r.abx),yn(r.bhyt),k===0?(+r.saved||0):""]);
+    rows.push([{t:"n",v:(Date.UTC(y,m-1,d)-Date.UTC(1899,11,30))/864e5,z:"dd/mm/yyyy"},r.code,r.khoa,r.bs,r.age===""?"":r.age_u==="m"?Math.floor(r.age/12):+r.age,r.nd===""?"":+r.nd,e.type,e.drug||"",e.desc||"",e.sev||"",e.act||"",e.prop||"",e.resp||"",e.why||"",e.out||"",dsOf(r.owner),...pcne(e.type),yn(r.abx),yn(r.bhyt),k===0?(+r.saved||0):"",r.age_u==="m"&&r.age!==""?+r.age:""]);
   }
   const ws=XLSX.utils.aoa_to_sheet(rows); ws["!cols"]=rows[0].map(()=>({wch:18}));
   const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,statsSheet(l),"ThongKe"); XLSX.utils.book_append_sheet(wb,ws,"XuatDuLieu");
