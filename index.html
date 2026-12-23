@@ -53,6 +53,9 @@ nav button.on{background:#eaf6f4;font-weight:700}
 .hero svg{width:64px;height:64px;fill:none;stroke:#fff;stroke-width:1.4}
 .hero .a{font-size:12px;font-weight:600;text-transform:uppercase;opacity:.9;margin-top:8px}.hero .b{font-size:14px}.hero h1{font-size:22px;line-height:1.3;margin:10px 0 0}
 .about{text-align:center;font-size:12px;color:#56657a;margin:18px 0 4px;line-height:1.7}.about b{color:var(--n)}
+nav button{font-size:11px;min-width:0;position:relative;line-height:1.25}
+.dot{position:absolute;top:4px;left:58%;background:var(--o);color:#fff;border-radius:9px;font:700 11px/16px system-ui;min-width:16px;padding:0 4px}
+summary{font-weight:700;color:var(--n);cursor:pointer}details ol{margin:8px 0 0;padding-left:20px}details li{margin:5px 0;font-size:14px}
 </style></head><body>
 <header><svg class="logo" viewBox="0 0 24 24"><path d="M12 2.5l8 3v6c0 5-3.6 8.4-8 10-4.4-1.6-8-5-8-10v-6z"/><g transform="rotate(-45 12 11.5)"><rect x="7" y="9.2" width="10" height="4.6" rx="2.3"/><path d="M12 9.2v4.6"/></g></svg>
 <div style="min-width:0"><div class="org">TTYT Khu vực Bình Long · Khoa Dược</div><span id="title">Kiểm soát đơn ngoại trú</span><small id="sub"></small></div></header>
@@ -165,6 +168,7 @@ async function sync(){
   try{
     const p=await call(`/rest/v1/profiles?id=eq.${sess.uid}&select=*`);
     if(!p.length||!p[0].active){signOut("Tài khoản đã bị khóa");return}
+    if(p[0].role!==sess.me.role){if(p[0].role!=="admin")db.rx=db.rx.filter(r=>r.owner===sess.uid);db.since="";save()}
     sess.me=p[0];keepSess();
     await push(); if(sess) await pull(); net=sess&&waiting()?"Còn đơn chưa gửi":"Đã đồng bộ";
   }catch(e){
@@ -243,16 +247,37 @@ const freeCode=i=>{const used=new Set(db.people.map(p=>p.ds_code));let n=1,k=0,c
 function pendCard(){const l=pend();return `<div class="card"><h3>Chờ duyệt (${l.length})</h3>${l.map((p,i)=>`<div style="border-bottom:1px solid #e3e8ee;padding:8px 0"><b>${esc(p.full_name)}</b> <small>(${esc(p.username)})</small>
   <label>Mã DS</label><input data-ui="code_${p.id}" value="${esc(ui.f["code_"+p.id]??freeCode(i))}" autocapitalize="characters">
   <div class="mini"><button data-ok="${p.id}">Duyệt</button><button class="warn" data-no="${p.id}">Từ chối</button></div></div>`).join("")||"<p>Không có yêu cầu nào.</p>"}</div>`}
-function peopleCard(){return `<div class="card"><h3>Dược sĩ</h3>${db.people.filter(p=>p.role==="ds"&&!p.pending).map(p=>`<div style="border-bottom:1px solid #e3e8ee;padding:8px 0"><div class="${p.active?"":"off"}"><b>${esc(p.ds_code)}</b> ${esc(p.full_name)} <small>(${esc(p.username)})</small></div>
-  <div class="mini"><button class="alt" data-nm="${p.id}">Sửa tên</button><button class="alt" data-pw="${p.id}">Đặt lại mật khẩu</button><button class="${p.active?"warn":"alt"}" data-lock="${p.id}">${p.active?"Khóa":"Mở khóa"}</button></div>
+const isOwner=()=>isAdmin()&&!!me().is_owner;
+const badge=(t,c)=>`<span style="font-size:11px;font-weight:700;border-radius:8px;padding:2px 8px;color:#fff;background:${c};margin-left:6px">${t}</span>`;
+function person(p){
+  const can=!p.is_owner&&p.id!==sess.uid&&(p.role==="ds"||isOwner());
+  return `<div style="border-bottom:1px solid #e3e8ee;padding:9px 0"><div><span class="${p.active?"":"off"}"><b>${esc(p.ds_code)}</b> ${esc(p.full_name)}</span> <small>(${esc(p.username)})</small>${p.is_owner?badge("Admin chính","#E8771E"):p.role==="admin"?badge("Admin hỗ trợ","#12897F"):""}${p.active?"":badge("Đã khóa","#56657a")}</div>
+  ${can?`<div class="mini">${isOwner()&&p.active?`<button data-role="${p.id}">${p.role==="admin"?"Bỏ quyền admin":"Cấp quyền admin"}</button>`:""}<button class="alt" data-nm="${p.id}">Sửa tên</button><button class="alt" data-pw="${p.id}">Đặt lại mật khẩu</button><button class="${p.active?"warn":"alt"}" data-lock="${p.id}">${p.active?"Khóa":"Mở khóa"}</button></div>`:""}
   ${ui.pw===p.id?fld("rpw","Mật khẩu mới (từ 8 ký tự)","password")+`<button data-a="setpw">Lưu mật khẩu</button>`:""}
-  ${ui.name===p.id?fld("rname","Họ tên")+`<button data-a="setname">Lưu tên</button>`:""}</div>`).join("")||"<p>Chưa có dược sĩ.</p>"}
-  <h3 style="margin-top:14px">Thêm dược sĩ</h3>${fld("username","Tên đăng nhập (không dấu, ví dụ ds01)")}${fld("ds_code","Mã DS (ví dụ DS01)")}${fld("full_name","Họ tên")}${fld("password","Mật khẩu (từ 8 ký tự)","password")}<button data-a="mkds">Tạo tài khoản</button></div>`}
+  ${ui.name===p.id?fld("rname","Họ tên")+`<button data-a="setname">Lưu tên</button>`:""}</div>`}
+function vAcc(){
+  const ok=db.people.filter(p=>!p.pending), ad=ok.filter(p=>p.role==="admin").sort((a,b)=>b.is_owner-a.is_owner), ds=ok.filter(p=>p.role==="ds");
+  return `<div class="kpis">${[["Chờ duyệt",pend().length],["Admin",ad.filter(p=>p.active).length],["Dược sĩ đang dùng",ds.filter(p=>p.active).length],["Đã khóa",ok.filter(p=>!p.active).length]].map(k=>`<div class="kpi"><b>${k[1]}</b><span>${k[0]}</span></div>`).join("")}</div>`+
+  pendCard()+
+  `<div class="card"><h3>Quản trị viên</h3>${ad.map(person).join("")}${isOwner()?'<div class="note">Muốn thêm người hỗ trợ: ở danh sách Dược sĩ bên dưới, bấm "Cấp quyền admin".</div>':""}</div>
+  <div class="card"><h3>Dược sĩ</h3>${ds.map(person).join("")||"<p>Chưa có dược sĩ.</p>"}</div>
+  <div class="card"><h3>Tạo tài khoản dược sĩ</h3>${fld("username","Tên đăng nhập (không dấu, ví dụ ds01)")}${fld("ds_code","Mã DS (ví dụ DS01)")}${fld("full_name","Họ tên")}${fld("password","Mật khẩu (từ 8 ký tự)","password")}<button data-a="mkds">Tạo tài khoản</button></div>
+  <div class="card"><h3>Bảng phân quyền</h3><table><tr><th>Việc</th><th>Chính</th><th>Hỗ trợ</th><th>DS</th></tr>${[["Nhập, sửa đơn của mình",1,1,1],["Xem, tổng hợp toàn khoa",1,1,0],["Duyệt, khóa dược sĩ",1,1,0],["Sửa danh sách bác sĩ, phòng khám",1,1,0],["Cấp, bỏ quyền admin",1,0,0]].map(r=>`<tr><td>${r[0]}</td>${r.slice(1).map(v=>`<td>${v?"Có":"–"}</td>`).join("")}</tr>`).join("")}</table></div>`}
+function vHelp(){
+  const sec=(t,items,open)=>`<details class="card"${open?" open":""}><summary>${t}</summary><ol>${items.map(x=>`<li>${x}</li>`).join("")}</ol></details>`;
+  return sec("Cài app lên điện thoại",["iPhone: mở link bằng Safari, chọn Chia sẻ, rồi \"Thêm vào MH chính\".","Android: mở link bằng Chrome, chọn menu ⋮, rồi \"Thêm vào màn hình chính\".","Đăng nhập lần đầu khi có mạng."],true)+
+  sec("Đăng ký tài khoản",["Ở màn hình đăng nhập, bấm \"Đăng ký tài khoản dược sĩ\".","Nhập họ tên, tên đăng nhập không dấu, mật khẩu từ 8 ký tự.","Chờ admin duyệt, sau đó đăng nhập.","Quên mật khẩu: nhờ admin đặt lại."])+
+  sec("Nhập đơn",["Tab Nhập đơn: kiểm tra ngày, chọn phòng khám và bác sĩ. Mã đơn tự sinh.","Mã đơn thuốc: ghi theo đơn hoặc HIS nếu đơn vị cho phép.","Đơn không có sai sót: bấm \"Đơn đúng – lưu\".","Đơn có sai sót: bấm \"+ Thêm sai sót\", chọn loại, mức độ, biện pháp xử trí, phản hồi của bác sĩ. Mỗi sai sót một khung.","Bấm Lưu đơn."])+
+  sec("Cập nhật phản hồi bác sĩ, sửa, xóa",["Tab Đã kiểm: bấm \"Chỉ đơn chờ bác sĩ phản hồi\" để lọc.","Chạm vào đơn để mở, sửa phản hồi và kết quả, rồi lưu.","Đơn nhập nhầm: mở đơn, bấm \"Xóa đơn này\"."])+
+  sec("Khi mất mạng",["Vẫn nhập và lưu được. Đầu màn hình báo số đơn chờ gửi.","Có mạng lại, mở app để gửi, hoặc vào Cài đặt bấm \"Đồng bộ ngay\".","Không xóa dữ liệu trình duyệt hay gỡ app khi còn đơn chờ gửi."])+
+  sec("Tổng hợp, biểu đồ, xuất Excel",["Tab Tổng hợp và Biểu đồ: chọn khoảng ngày để xem.","Cài đặt, \"Xuất Excel\": sheet XuatDuLieu dán vào sổ theo dõi; sheet MaDonThuoc để tra mã đơn thuốc."])+
+  (isAdmin()?sec("Dành cho admin",["Tab Tài khoản: duyệt hoặc từ chối đăng ký, gán mã DS.","Nghỉ việc hoặc chuyển bộ phận: bấm Khóa. Đơn đã nhập vẫn giữ.","Admin chính cấp quyền admin hỗ trợ khi cần người duyệt thay, hết việc thì bỏ quyền.","Cài đặt: thêm, sửa, ngừng dùng bác sĩ và phòng khám.","Mỗi tuần tải bản sao lưu và xuất Excel một lần.","Nếu cả tổ không đăng nhập được: báo admin chính kiểm tra máy chủ Supabase có bị tạm dừng không."]):"")+
+  sec("Bảo mật",["Không ghi họ tên, số thẻ BHYT, địa chỉ người bệnh ở bất kỳ ô nào.","Mỗi người một tài khoản, không dùng chung mật khẩu.","Máy dùng chung: đăng xuất sau khi làm xong."])}
 function vCfg(){
   const old=(load(OLD)||{}).rx||[];
-  return `<div class="card"><h3>${esc(me().ds_code)} ${esc(me().full_name)}</h3><p>${isAdmin()?"Admin":"Dược sĩ"} · ${waiting()} đơn chờ gửi · ${net||"Chưa đồng bộ"}</p>
+  return `<div class="card"><h3>${esc(me().ds_code)} ${esc(me().full_name)}</h3><p>${isOwner()?"Admin chính":isAdmin()?"Admin hỗ trợ":"Dược sĩ"} · ${waiting()} đơn chờ gửi · ${net||"Chưa đồng bộ"}</p>
   <button data-a="sync">Đồng bộ ngay</button></div>
-  ${isAdmin()?pendCard()+peopleCard()+listCard("bs","Bác sĩ")+listCard("khoa","Phòng khám"):""}
+  ${isAdmin()?listCard("bs","Bác sĩ")+listCard("khoa","Phòng khám"):""}
   <div class="card"><h3>Dữ liệu</h3><button data-a="xlsx">Xuất Excel (theo bộ lọc ở Tổng hợp)</button>
   <button class="alt" data-a="bk">Tải bản sao lưu</button>
   ${old.length?`<button class="alt" data-a="old">Đưa ${old.length} đơn từ bản cũ vào tài khoản này</button>`:""}</div>
@@ -286,10 +311,10 @@ function vDash(){
   box("Phản hồi của bác sĩ",donut(resp.map(([t,n],i)=>[t,n,[C[1],C[0],C[2],C[0],C[1]][i],i>2?0.3:1]),s.n))+
   box("Đơn có sai sót theo phòng khám",hbars(group("khoa",v=>v||"?"),C[2]))+
   (isAdmin()?box("Đơn có sai sót theo dược sĩ kiểm",hbars(group("owner",dsOf),C[1])):"")}
-const VER="1.0";
+const VER="1.1";
 const about=()=>`<div class="about"><b>Kiểm soát đơn ngoại trú</b> · Phiên bản ${VER} (12/2026)<br>Trung tâm Y tế Khu vực Bình Long · Khoa Dược<br>ThS. DS. Nguyễn Quân Bình</div>`;
 const hero=()=>`<div class="hero">${document.querySelector("header .logo").outerHTML.replace('class="logo"','')}<div class="a">Trung tâm Y tế Khu vực Bình Long</div><div class="b">Khoa Dược</div><h1>Kiểm soát đơn ngoại trú</h1></div>`;
-const TABS=[["in","Nhập đơn",'<path d="M12 5v14M5 12h14"/>',vIn],["list","Đã kiểm",'<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',vList],["sum","Tổng hợp",'<path d="M5 20V10M12 20V4M19 20v-7"/>',vSum],["dash","Biểu đồ",'<path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/>',vDash],["cfg","Cài đặt",'<path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/>',vCfg]];
+const TABS=[["in","Nhập đơn",'<path d="M12 5v14M5 12h14"/>',vIn],["list","Đã kiểm",'<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',vList],["sum","Tổng hợp",'<path d="M5 20V10M12 20V4M19 20v-7"/>',vSum],["dash","Biểu đồ",'<path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/>',vDash],["acc","Tài khoản",'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>',vAcc],["help","Hướng dẫn",'<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.7M12 17h.01"/>',vHelp],["cfg","Cài đặt",'<path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/>',vCfg]];
 function head(){
   if(!sess){$("#title").textContent="Kiểm soát đơn ngoại trú";$("#sub").textContent="Đăng nhập";return}
   $("#title").textContent=tab==="in"&&cur.id?"Sửa đơn":TABS.find(x=>x[0]===tab)[1];
@@ -298,8 +323,9 @@ function head(){
 function render(){
   head(); $("#nav").style.display=sess?"flex":"none";
   if(!sess){$("#main").innerHTML=hero()+vLogin()+about();return}
-  $("#main").innerHTML=TABS.find(x=>x[0]===tab)[3]()+(tab==="in"||tab==="cfg"?about():"");
-  $("#nav").innerHTML=TABS.map(x=>`<button data-tab="${x[0]}" class="${x[0]===tab?"on":""}"><svg viewBox="0 0 24 24">${x[2]}</svg>${x[1]}</button>`).join("");
+  if(tab==="acc"&&!isAdmin()) tab="in";
+  $("#main").innerHTML=TABS.find(x=>x[0]===tab)[3]()+(tab==="in"||tab==="cfg"||tab==="help"?about():"");
+  $("#nav").innerHTML=TABS.filter(x=>x[0]!=="acc"||isAdmin()).map(x=>`<button data-tab="${x[0]}" class="${x[0]===tab?"on":""}"><svg viewBox="0 0 24 24">${x[2]}</svg>${x[1]}${x[0]==="acc"&&pend().length?`<i class="dot">${pend().length}</i>`:""}</button>`).join("");
 }
 function saveRx(){
   if(!cur.date||!cur.code.trim()) return toast("Thiếu ngày hoặc mã đơn");
@@ -367,6 +393,8 @@ document.addEventListener("click",async ev=>{
   else if(d.a==="setname") admin({action:"update",id:ui.name,full_name:ui.f.rname||""},"Đã sửa tên");
   else if(d.ok){const i=pend().findIndex(p=>p.id===d.ok);admin({action:"approve",id:d.ok,ds_code:ui.f["code_"+d.ok]??freeCode(i)},"Đã duyệt")}
   else if(d.no){const p=db.people.find(p=>p.id===d.no);if(confirm("Từ chối và xóa yêu cầu của "+p.full_name+" ("+p.username+")?"))admin({action:"reject",id:d.no},"Đã từ chối")}
+  else if(d.role){const p=db.people.find(p=>p.id===d.role),to=p.role==="admin"?"ds":"admin";
+    if(confirm(to==="admin"?`Cấp quyền admin hỗ trợ cho ${p.ds_code} ${p.full_name}? Người này sẽ xem được đơn toàn khoa và duyệt tài khoản.`:`Bỏ quyền admin của ${p.ds_code} ${p.full_name}?`))admin({action:"role",id:p.id,role:to},"Đã đổi quyền")}
   else if(d.a==="mkds") admin({action:"create",username:ui.f.username,ds_code:ui.f.ds_code,full_name:ui.f.full_name,password:ui.f.password},"Đã tạo tài khoản");
 });
 document.addEventListener("keydown",ev=>{if(ev.key==="Enter"&&ev.target.id==="p")login($("#u").value,$("#p").value)});
