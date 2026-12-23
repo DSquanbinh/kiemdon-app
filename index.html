@@ -58,7 +58,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 const NO="Không có sai sót";
 const TYPES=["Không có chỉ định / chỉ định không phù hợp", "Có chỉ định nhưng chưa được kê thuốc", "Trùng lặp hoạt chất hoặc nhóm thuốc", "Liều quá cao", "Liều quá thấp", "Sai số lần hoặc thời điểm dùng", "Số ngày kê / số lượng không phù hợp", "Chống chỉ định", "Tương tác thuốc có ý nghĩa lâm sàng", "Chưa hiệu chỉnh liều (thận, gan, tuổi)", "Dạng bào chế / đường dùng không phù hợp", "Hướng dẫn sử dụng thiếu hoặc sai", "Sai thể thức, thiếu thông tin đơn (TT 26/2025)", "Không đúng điều kiện thanh toán BHYT", "Vấn đề khác"], SEV=["Nhẹ","Trung bình","Nghiêm trọng"], ACTS=["Đề nghị ngưng thuốc", "Đề nghị đổi thuốc", "Đề nghị chỉnh liều / cách dùng", "Đề nghị bổ sung thuốc", "Đề nghị chỉnh số ngày / số lượng", "Đề nghị bổ sung, sửa thông tin đơn", "Đề nghị theo dõi xét nghiệm / lâm sàng", "Tư vấn, hướng dẫn người bệnh", "Ghi nhận, không can thiệp", "Khác"], RESP=["Đồng ý", "Đồng ý một phần", "Không đồng ý", "Chưa phản hồi", "Không cần phản hồi"], OUTC=["Đã sửa đơn trước cấp phát", "Đã sửa sau cấp phát, đã liên hệ người bệnh", "Đã hướng dẫn người bệnh", "Giữ nguyên đơn (bác sĩ giải trình)", "Đang theo dõi", "Chưa giải quyết"];
 const API="https://uizldaqehefymvmlyzvm.supabase.co", PUB="sb_publishable_v7BOje7nUOiioCnra8JVoA_yMTZezzY";
-const SKEY="kiemdon.sess", OLD="kiemdon.v1";
+const SKEY="kiemdon.sess", OLD="kiemdon.v1", ANON="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVpemxkYXFlaGVmeW12bWx5enZtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgwMTA5ODMsImV4cCI6MjExMzU4Njk4M30.KgWp1sk0nIKA7XdjP18aiANpqZA2ySOho8Ytbo3AURo";
 const HEAD=["Ngày kiểm","Mã đơn","Khoa / phòng khám","Bác sĩ kê đơn","Tuổi","Số thuốc trong đơn","Loại sai sót","Thuốc liên quan","Mô tả vấn đề","Mức độ","Biện pháp xử trí","Đề xuất cụ thể gửi bác sĩ","Phản hồi bác sĩ","Lý do bác sĩ (nếu không đồng ý)","Kết quả","Người duyệt"];
 const blank=()=>({rx:[],lists:[],people:[],last:{khoa:"",bs:""},since:""});
 const load=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
@@ -105,13 +105,20 @@ async function login(user,pw){
   try{
     const t=await http("/auth/v1/token?grant_type=password",{method:"POST",body:{email:user.includes("@")?user:user+"@kiemdon.local",password:pw}});
     const s=fromToken(t), p=await http(`/rest/v1/profiles?id=eq.${s.uid}&select=*`,{token:s.access});
-    if(!p.length||!p[0].active) return toast("Tài khoản chưa được cấp quyền hoặc đã bị khóa");
+    if(!p.length||!p[0].active) return toast(p.length&&p[0].pending?"Tài khoản đang chờ admin duyệt":"Tài khoản chưa được cấp quyền hoặc đã bị khóa");
     sess={...s,me:p[0]}; keepSess(); openDb(); cur=newRx(); tab="in"; render(); sync();
   }catch(e){toast(e.status===400?"Sai tên đăng nhập hoặc mật khẩu":e.msg)}}
+async function register(){
+  const f=ui.f, username=(f.r_user||"").trim().toLowerCase(), full_name=(f.r_name||"").trim();
+  if(!full_name||!username) return toast("Nhập họ tên và tên đăng nhập");
+  if((f.r_pw||"").length<8) return toast("Mật khẩu tối thiểu 8 ký tự");
+  if(f.r_pw!==f.r_pw2) return toast("Hai lần nhập mật khẩu không khớp");
+  try{await http("/functions/v1/register",{method:"POST",body:{username,full_name,password:f.r_pw},token:ANON});
+    ui={pw:null,name:null,f:{}};render();toast("Đã gửi đăng ký. Chờ admin duyệt rồi đăng nhập.")}catch(e){toast(e.msg)}}
 function signOut(msg){
   if(sess&&!waiting()) localStorage.removeItem("kiemdon.v2."+sess.uid);
   sess=null;localStorage.removeItem(SKEY);db=blank();ui={pw:null,name:null,f:{}};flt={from:"",to:"",khoa:"",bs:"",ds:"",pending:false};tab="in";render();if(msg)toast(msg)}
-const toRow=r=>({id:r.id,date:r.date,code:r.code,khoa:r.khoa,bs:r.bs,age:r.age===""?null:Math.round(+r.age),nd:r.nd===""?null:Math.round(+r.nd),errs:r.errs,deleted:!!r.deleted});
+const toRow=r=>({id:r.id,rx_code:(r.rx_code||"").trim(),date:r.date,code:r.code,khoa:r.khoa,bs:r.bs,age:r.age===""?null:Math.round(+r.age),nd:r.nd===""?null:Math.round(+r.nd),errs:r.errs,deleted:!!r.deleted});
 const fromRow=x=>({...x,age:x.age??"",nd:x.nd??""});
 async function push(){
   const uid=sess.uid, batch=db.rx.filter(r=>r.dirty).map(r=>({r,v:r.dirty,row:toRow(r)})); let bad="";
@@ -159,13 +166,14 @@ async function listWrite(method,path,body){
   try{await call(path,{method,body,headers:{Prefer:"return=minimal"}});ui.f={};document.activeElement.blur();await sync();render()}
   catch(e){toast(e.status===409?"Tên này đã có":e.msg)}}
 const newErr=()=>({type:"",drug:"",desc:"",sev:"",act:"",prop:"",resp:"Chưa phản hồi",why:"",out:""});
-function newRx(){const d=today();return{id:null,date:d,code:nextCode(d),auto:true,khoa:db.last.khoa,bs:db.last.bs,age:"",nd:"",errs:[]}}
+function newRx(){const d=today();return{id:null,date:d,code:nextCode(d),auto:true,rx_code:"",khoa:db.last.khoa,bs:db.last.bs,age:"",nd:"",errs:[]}}
 let cur=sess?newRx():null, tab="in", flt={from:"",to:"",khoa:"",bs:"",ds:"",pending:false}, shown=50;
 const opts=(list,v,ph)=>`<option value="">${ph}</option>`+[...new Set(v&&!list.includes(v)?[...list,v]:list)].map(x=>`<option${x===v?" selected":""}>${esc(x)}</option>`).join("");
 const chips=(list,v,i,f)=>`<div class="chips">${list.map(x=>`<button type="button" data-chip="${i}" data-f="${f}" class="${x===v?"on":""}">${esc(x)}</button>`).join("")}</div>`;
 function vIn(){
   return `<div class="row"><div><label>Ngày kiểm</label><input type="date" data-rx="date" value="${cur.date}"></div>
   <div><label>Mã đơn</label><input data-rx="code" value="${esc(cur.code)}"></div></div>
+  <label>Mã đơn thuốc (trên đơn / HIS)</label><input data-rx="rx_code" maxlength="40" autocapitalize="characters" autocomplete="off" value="${esc(cur.rx_code||"")}">
   <div class="row"><div><label>Phòng khám</label><select data-rx="khoa">${opts(L("khoa"),cur.khoa,"Chọn")}</select></div>
   <div><label>Bác sĩ kê đơn</label><select data-rx="bs">${opts(L("bs"),cur.bs,"Chọn")}</select></div></div>
   <div class="row"><div><label>Tuổi</label><input type="number" inputmode="numeric" min="0" data-rx="age" value="${esc(cur.age)}"></div>
@@ -187,7 +195,7 @@ function vIn(){
 function vList(){
   const l=live().filter(r=>!flt.pending||r.errs.some(e=>e.resp==="Chưa phản hồi")).slice().sort((a,b)=>b.date.localeCompare(a.date)||b.code.localeCompare(a.code));
   return `<div class="chips"><button data-a="pend" class="${flt.pending?"on":""}">Chỉ đơn chờ bác sĩ phản hồi</button></div>`+
-  (l.slice(0,shown).map(r=>`<div class="card" data-open="${r.id}"><div class="item"><div><b>${esc(r.code)}</b><br><small>${vn(r.date)} · ${esc(r.khoa)} · ${esc(r.bs)}${isAdmin()?" · "+esc(dsOf(r.owner)):""}${r.dirty?" · chưa gửi":""}</small></div>
+  (l.slice(0,shown).map(r=>`<div class="card" data-open="${r.id}"><div class="item"><div><b>${esc(r.code)}</b><br><small>${r.rx_code?"Đơn thuốc "+esc(r.rx_code)+" · ":""}${vn(r.date)} · ${esc(r.khoa)} · ${esc(r.bs)}${isAdmin()?" · "+esc(dsOf(r.owner)):""}${r.dirty?" · chưa gửi":""}</small></div>
   <span class="tag ${r.errs.length?"e":""}">${r.errs.length?r.errs.length+" sai sót":"Đúng"}</span></div></div>`).join("")||"<p>Chưa có đơn nào.</p>")+
   (l.length>shown?'<button class="alt" data-a="more">Xem thêm</button>':"")}
 function stats(list){
@@ -199,19 +207,26 @@ const filtered=()=>live().filter(r=>(!flt.ds||r.owner===flt.ds)&&(!flt.from||r.d
 function vSum(){
   const l=filtered(), s=stats(l), by=TYPES.map(t=>{const x=s.errs.filter(e=>e.type===t);return[t,x.length,x.filter(e=>e.resp===RESP[0]).length]}).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]);
   const docs=[...new Set(l.map(r=>r.bs).filter(Boolean))].sort();
-  return (isAdmin()?`<label>Dược sĩ</label><select data-flt="ds"><option value="">Tất cả</option>${db.people.map(p=>`<option value="${p.id}"${p.id===flt.ds?" selected":""}>${esc(p.ds_code+" "+p.full_name)}</option>`).join("")}</select>`:"")+`<div class="row"><div><label>Từ ngày</label><input type="date" data-flt="from" value="${flt.from}"></div><div><label>Đến ngày</label><input type="date" data-flt="to" value="${flt.to}"></div></div>
+  return (isAdmin()?`<label>Dược sĩ</label><select data-flt="ds"><option value="">Tất cả</option>${db.people.filter(p=>!p.pending).map(p=>`<option value="${p.id}"${p.id===flt.ds?" selected":""}>${esc(p.ds_code+" "+p.full_name)}</option>`).join("")}</select>`:"")+`<div class="row"><div><label>Từ ngày</label><input type="date" data-flt="from" value="${flt.from}"></div><div><label>Đến ngày</label><input type="date" data-flt="to" value="${flt.to}"></div></div>
   <div class="row"><div><label>Phòng khám</label><select data-flt="khoa">${opts(L("khoa"),flt.khoa,"Tất cả")}</select></div><div><label>Bác sĩ</label><select data-flt="bs">${opts(L("bs"),flt.bs,"Tất cả")}</select></div></div>
   <div class="kpis" style="margin-top:12px">${[["Đơn đã kiểm",s.rx],["Đơn có sai sót",s.bad],["% đơn có sai sót",pct(s.rx?s.bad/s.rx:null)],["Tổng số sai sót",s.n],["% bác sĩ đồng ý",pct(s.agree)],["% đồng ý (gồm một phần)",pct(s.agree2)]].map(k=>`<div class="kpi"><b>${k[1]}</b><span>${k[0]}</span></div>`).join("")}</div>
   <div class="card"><h3>% trên tổng số sai sót</h3>${by.map(([t,n,a])=>`<div class="bar"><div><span>${esc(t)}</span><b>${n} · ${pct(n/s.n)}</b></div><i style="width:${n/s.n*100}%"></i><small>Bác sĩ đồng ý hoàn toàn: ${a}/${n}</small></div>`).join("")||"<p>Chưa có sai sót.</p>"}</div>
   ${isAdmin()?`<div class="card"><h3>Theo dược sĩ</h3><table><tr><th>DS</th><th>Đơn</th><th>Sai sót</th><th>% đồng ý</th></tr>${db.people.map(p=>{const x=stats(l.filter(r=>r.owner===p.id));return x.rx?`<tr><td>${esc(p.ds_code)}</td><td>${x.rx}</td><td>${x.n}</td><td>${pct(x.agree)}</td></tr>`:""}).join("")}</table></div>`:""}
   <div class="card"><h3>Theo bác sĩ</h3><table><tr><th>Bác sĩ</th><th>Đơn</th><th>Sai sót</th><th>% đồng ý</th></tr>${docs.map(d=>{const x=stats(l.filter(r=>r.bs===d));return`<tr><td>${esc(d)}</td><td>${x.rx}</td><td>${x.n}</td><td>${pct(x.agree)}</td></tr>`}).join("")}</table></div>`}
 const fld=(k,label,type="text")=>`<label>${label}</label><input type="${type}" data-ui="${k}" value="${esc(ui.f[k]||"")}" autocomplete="${type==="password"?"new-password":"off"}" autocapitalize="off">`;
-function vLogin(){return `<label>Tên đăng nhập</label><input id="u" autocomplete="username" autocapitalize="off">
+function vLogin(){if(ui.reg) return `${fld("r_name","Họ tên")}${fld("r_user","Tên đăng nhập (chữ thường không dấu)")}${fld("r_pw","Mật khẩu (từ 8 ký tự)","password")}${fld("r_pw2","Nhập lại mật khẩu","password")}
+  <button data-a="reg">Gửi đăng ký</button><button class="alt" data-a="tologin">Quay lại đăng nhập</button><div class="note">Tài khoản chỉ dùng được sau khi admin duyệt.</div>`;
+  return `<label>Tên đăng nhập</label><input id="u" autocomplete="username" autocapitalize="off">
   <label>Mật khẩu</label><input id="p" type="password" autocomplete="current-password">
-  <button data-a="login">Đăng nhập</button><div class="note">Tài khoản do admin Khoa Dược cấp. Lần đăng nhập đầu cần có mạng.</div>`}
+  <button data-a="login">Đăng nhập</button><button class="alt" data-a="toreg">Đăng ký tài khoản dược sĩ</button><div class="note">Tài khoản do admin Khoa Dược cấp. Lần đăng nhập đầu cần có mạng.</div>`}
 function listCard(kind,title){return `<div class="card"><h3>${title}</h3>${db.lists.filter(x=>x.kind===kind).map(x=>`<div class="li"><span class="${x.active?"":"off"}">${esc(x.name)}</span><span class="mini"><button class="alt" data-ren="${x.id}">Sửa</button><button class="alt" data-tog="${x.id}">${x.active?"Ngừng":"Dùng lại"}</button></span></div>`).join("")}
   <div class="add"><div style="flex:1">${fld("new_"+kind,"Thêm mới")}</div><button data-new="${kind}">Thêm</button></div></div>`}
-function peopleCard(){return `<div class="card"><h3>Dược sĩ</h3>${db.people.filter(p=>p.role==="ds").map(p=>`<div style="border-bottom:1px solid #e3e8ee;padding:8px 0"><div class="${p.active?"":"off"}"><b>${esc(p.ds_code)}</b> ${esc(p.full_name)} <small>(${esc(p.username)})</small></div>
+const pend=()=>db.people.filter(p=>p.pending);
+const freeCode=i=>{const used=new Set(db.people.map(p=>p.ds_code));let n=1,k=0,c;for(;;n++){c="DS"+String(n).padStart(2,"0");if(!used.has(c)&&k++===i)return c}};
+function pendCard(){const l=pend();return `<div class="card"><h3>Chờ duyệt (${l.length})</h3>${l.map((p,i)=>`<div style="border-bottom:1px solid #e3e8ee;padding:8px 0"><b>${esc(p.full_name)}</b> <small>(${esc(p.username)})</small>
+  <label>Mã DS</label><input data-ui="code_${p.id}" value="${esc(ui.f["code_"+p.id]??freeCode(i))}" autocapitalize="characters">
+  <div class="mini"><button data-ok="${p.id}">Duyệt</button><button class="warn" data-no="${p.id}">Từ chối</button></div></div>`).join("")||"<p>Không có yêu cầu nào.</p>"}</div>`}
+function peopleCard(){return `<div class="card"><h3>Dược sĩ</h3>${db.people.filter(p=>p.role==="ds"&&!p.pending).map(p=>`<div style="border-bottom:1px solid #e3e8ee;padding:8px 0"><div class="${p.active?"":"off"}"><b>${esc(p.ds_code)}</b> ${esc(p.full_name)} <small>(${esc(p.username)})</small></div>
   <div class="mini"><button class="alt" data-nm="${p.id}">Sửa tên</button><button class="alt" data-pw="${p.id}">Đặt lại mật khẩu</button><button class="${p.active?"warn":"alt"}" data-lock="${p.id}">${p.active?"Khóa":"Mở khóa"}</button></div>
   ${ui.pw===p.id?fld("rpw","Mật khẩu mới (từ 8 ký tự)","password")+`<button data-a="setpw">Lưu mật khẩu</button>`:""}
   ${ui.name===p.id?fld("rname","Họ tên")+`<button data-a="setname">Lưu tên</button>`:""}</div>`).join("")||"<p>Chưa có dược sĩ.</p>"}
@@ -220,17 +235,46 @@ function vCfg(){
   const old=(load(OLD)||{}).rx||[];
   return `<div class="card"><h3>${esc(me().ds_code)} ${esc(me().full_name)}</h3><p>${isAdmin()?"Admin":"Dược sĩ"} · ${waiting()} đơn chờ gửi · ${net||"Chưa đồng bộ"}</p>
   <button data-a="sync">Đồng bộ ngay</button></div>
-  ${isAdmin()?peopleCard()+listCard("bs","Bác sĩ")+listCard("khoa","Phòng khám"):""}
+  ${isAdmin()?pendCard()+peopleCard()+listCard("bs","Bác sĩ")+listCard("khoa","Phòng khám"):""}
   <div class="card"><h3>Dữ liệu</h3><button data-a="xlsx">Xuất Excel (theo bộ lọc ở Tổng hợp)</button>
   <button class="alt" data-a="bk">Tải bản sao lưu</button>
   ${old.length?`<button class="alt" data-a="old">Đưa ${old.length} đơn từ bản cũ vào tài khoản này</button>`:""}</div>
   <div class="card"><h3>Tài khoản</h3>${fld("mypw","Mật khẩu mới (từ 8 ký tự)","password")}<button class="alt" data-a="mypw">Đổi mật khẩu của tôi</button><button class="warn" data-a="out">Đăng xuất</button></div>`}
-const TABS=[["in","Nhập đơn",'<path d="M12 5v14M5 12h14"/>',vIn],["list","Đã kiểm",'<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',vList],["sum","Tổng hợp",'<path d="M5 20V10M12 20V4M19 20v-7"/>',vSum],["cfg","Cài đặt",'<path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/>',vCfg]];
+const C=["#1F3A5F","#12897F","#E8771E"];
+function donut(parts,mid){const sum=parts.reduce((a,p)=>a+p[1],0);let off=25;
+  return `<div style="display:flex;gap:14px;align-items:center"><svg viewBox="0 0 42 42" width="130" height="130" role="img"><circle cx="21" cy="21" r="15.9" fill="none" stroke="#e8edf2" stroke-width="7"/>${sum?parts.map(([,v,c,o])=>{const len=v/sum*100,s=`<circle cx="21" cy="21" r="15.9" fill="none" stroke="${c}" stroke-opacity="${o||1}" stroke-width="7" stroke-dasharray="${len} ${100-len}" stroke-dashoffset="${off}"/>`;off-=len;return s}).join(""):""}<text x="21" y="23" text-anchor="middle" font-size="6" font-weight="700" fill="#1F3A5F">${mid}</text></svg>
+  <div style="font-size:13px">${parts.map(([t,v,c,o])=>`<div style="margin:4px 0"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${c};opacity:${o||1};margin-right:6px"></span>${esc(t)}: <b>${v}</b>${sum?" ("+pct(v/sum)+")":""}</div>`).join("")}</div></div>`}
+function hbars(rows,color){const max=Math.max(1,...rows.map(r=>r[1]));
+  return rows.map(([t,v,note])=>`<div class="bar"><div><span>${esc(t)}</span><b>${v}${note?" · "+note:""}</b></div><i style="width:${v/max*100}%;background:${color}"></i></div>`).join("")||"<p>Chưa có dữ liệu.</p>"}
+function trend(l){
+  if(!l.length) return "<p>Chưa có dữ liệu.</p>";
+  const byMonth=new Set(l.map(r=>r.date)).size>14, key=r=>byMonth?r.date.slice(0,7):r.date;
+  const ks=[...new Set(l.map(key))].sort().slice(-12), d=ks.map(k=>{const x=l.filter(r=>key(r)===k);return[k,x.length,x.filter(r=>r.errs.length).length]});
+  const max=Math.max(...d.map(x=>x[1])), W=340, w=W/Math.max(d.length,5);
+  return `<svg viewBox="0 0 ${W} 150" width="100%" role="img">${d.map(([k,n,b],i)=>{const h=n/max*105,hb=b/max*105,x=i*w+w*.15,bw=w*.35;
+    return `<rect x="${x}" y="${125-h}" width="${bw}" height="${h}" fill="${C[0]}"/><rect x="${x+bw}" y="${125-hb}" width="${bw}" height="${hb}" fill="${C[2]}"/><text x="${x+bw/2}" y="${121-h}" font-size="9" text-anchor="middle" fill="#1b2533">${n}</text><text x="${x+bw*1.5}" y="${121-hb}" font-size="9" text-anchor="middle" fill="#1b2533">${b}</text><text x="${x+bw}" y="139" font-size="9" text-anchor="middle" fill="#56657a">${byMonth?k.slice(5)+"/"+k.slice(2,4):k.slice(8)+"/"+k.slice(5,7)}</text>`}).join("")}</svg>
+  <small style="color:#56657a">Xanh navy: đơn đã kiểm · Cam: đơn có sai sót · theo ${byMonth?"tháng":"ngày"} (tối đa 12 cột)</small>`}
+function vDash(){
+  const l=filtered(), s=stats(l), count=(list,f)=>list.map(k=>[k,s.errs.filter(e=>e[f]===k).length]);
+  const types=count(TYPES,"type").filter(x=>x[1]).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([t,n])=>[t,n,pct(n/s.n)]);
+  const group=(k,name)=>[...new Set(l.map(r=>r[k]))].map(v=>{const x=l.filter(r=>r[k]===v),b=x.filter(r=>r.errs.length).length;return[name(v),b,"trên "+x.length+" đơn"]}).sort((a,b)=>b[1]-a[1]).slice(0,8);
+  const sev=count(SEV,"sev"), resp=count(RESP,"resp");
+  const box=(t,h)=>`<div class="card"><h3>${t}</h3><div style="margin-top:8px">${h}</div></div>`;
+  return `<div class="row"><div><label>Từ ngày</label><input type="date" data-flt="from" value="${flt.from}"></div><div><label>Đến ngày</label><input type="date" data-flt="to" value="${flt.to}"></div></div>
+  <div class="kpis" style="margin-top:12px">${[["Đơn đã kiểm",s.rx],["% đơn có sai sót",pct(s.rx?s.bad/s.rx:null)],["Tổng số sai sót",s.n],["% bác sĩ đồng ý",pct(s.agree)]].map(k=>`<div class="kpi"><b>${k[1]}</b><span>${k[0]}</span></div>`).join("")}</div>`+
+  box("Tỷ lệ đơn có sai sót",donut([["Đơn đúng",s.rx-s.bad,C[1]],["Có sai sót",s.bad,C[2]]],s.rx))+
+  box("Xu hướng",trend(l))+
+  box("Loại sai sót thường gặp",hbars(types,C[0]))+
+  box("Mức độ sai sót",donut([["Nhẹ",sev[0][1],C[1]],["Trung bình",sev[1][1],C[0]],["Nghiêm trọng",sev[2][1],C[2]]],s.n))+
+  box("Phản hồi của bác sĩ",donut(resp.map(([t,n],i)=>[t,n,[C[1],C[0],C[2],C[0],C[1]][i],i>2?0.3:1]),s.n))+
+  box("Đơn có sai sót theo phòng khám",hbars(group("khoa",v=>v||"?"),C[2]))+
+  (isAdmin()?box("Đơn có sai sót theo dược sĩ kiểm",hbars(group("owner",dsOf),C[1])):"")}
+const TABS=[["in","Nhập đơn",'<path d="M12 5v14M5 12h14"/>',vIn],["list","Đã kiểm",'<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',vList],["sum","Tổng hợp",'<path d="M5 20V10M12 20V4M19 20v-7"/>',vSum],["dash","Biểu đồ",'<path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/>',vDash],["cfg","Cài đặt",'<path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/>',vCfg]];
 function head(){
   if(!sess){$("#title").textContent="Kiểm đơn ngoại trú";$("#sub").textContent="Đăng nhập";return}
   $("#title").textContent=tab==="in"&&cur.id?"Sửa đơn":TABS.find(x=>x[0]===tab)[1];
   const d=live().filter(r=>r.owner===sess.uid&&r.date===today()).length, w=waiting();
-  $("#sub").textContent=`${me().ds_code} · hôm nay ${d} đơn · ${w?w+" chờ gửi":net||"chưa đồng bộ"}${w&&net==="Ngoại tuyến"?" (ngoại tuyến)":""}`}
+  const q=isAdmin()?db.people.filter(p=>p.pending).length:0;$("#sub").textContent=`${q?q+" chờ duyệt · ":""}${me().ds_code} · hôm nay ${d} đơn · ${w?w+" chờ gửi":net||"chưa đồng bộ"}${w&&net==="Ngoại tuyến"?" (ngoại tuyến)":""}`}
 function render(){
   head(); $("#nav").style.display=sess?"flex":"none";
   if(!sess){$("#main").innerHTML=vLogin();return}
@@ -264,11 +308,15 @@ function exportXlsx(){
   }
   const ws=XLSX.utils.aoa_to_sheet(rows); ws["!cols"]=HEAD.map(()=>({wch:18}));
   const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,"XuatDuLieu");
+  const m=XLSX.utils.aoa_to_sheet([["Mã đơn","Mã đơn thuốc","Ngày kiểm","Người duyệt"],...l.map(r=>[r.code,r.rx_code||"",vn(r.date),dsOf(r.owner)])]); m["!cols"]=[18,24,14,12].map(w=>({wch:w})); XLSX.utils.book_append_sheet(wb,m,"MaDonThuoc");
   give(new Blob([XLSX.write(wb,{type:"array",bookType:"xlsx"})],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),`kiemdon_${me().ds_code}_${today()}.xlsx`);
 }
 document.addEventListener("click",async ev=>{
   const b=ev.target.closest("button,[data-open]"); if(!b) return; const d=b.dataset;
   if(d.a==="login") login($("#u").value,$("#p").value);
+  else if(d.a==="toreg"){ui.reg=true;render()}
+  else if(d.a==="tologin"){ui={pw:null,name:null,f:{}};render()}
+  else if(d.a==="reg") register();
   else if(!sess) return;
   else if(d.tab){tab=d.tab;render();scrollTo(0,0)}
   else if(d.open){cur=JSON.parse(JSON.stringify(db.rx.find(r=>r.id===d.open)));tab="in";render();scrollTo(0,0)}
@@ -297,6 +345,8 @@ document.addEventListener("click",async ev=>{
   else if(d.lock){const p=db.people.find(p=>p.id===d.lock);if(confirm((p.active?"Khóa ":"Mở khóa ")+p.ds_code+"?"))admin({action:"update",id:p.id,active:!p.active},"Đã cập nhật")}
   else if(d.a==="setpw"){if((ui.f.rpw||"").length<8)return toast("Mật khẩu tối thiểu 8 ký tự");admin({action:"update",id:ui.pw,password:ui.f.rpw},"Đã đặt lại mật khẩu")}
   else if(d.a==="setname") admin({action:"update",id:ui.name,full_name:ui.f.rname||""},"Đã sửa tên");
+  else if(d.ok){const i=pend().findIndex(p=>p.id===d.ok);admin({action:"approve",id:d.ok,ds_code:ui.f["code_"+d.ok]??freeCode(i)},"Đã duyệt")}
+  else if(d.no){const p=db.people.find(p=>p.id===d.no);if(confirm("Từ chối và xóa yêu cầu của "+p.full_name+" ("+p.username+")?"))admin({action:"reject",id:d.no},"Đã từ chối")}
   else if(d.a==="mkds") admin({action:"create",username:ui.f.username,ds_code:ui.f.ds_code,full_name:ui.f.full_name,password:ui.f.password},"Đã tạo tài khoản");
 });
 document.addEventListener("keydown",ev=>{if(ev.key==="Enter"&&ev.target.id==="p")login($("#u").value,$("#p").value)});
