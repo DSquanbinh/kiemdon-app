@@ -446,7 +446,7 @@ function vDash(){
   box("Phản hồi của bác sĩ",donut(resp.map(([t,n],i)=>[t,n,[C[1],C[0],C[2],C[0],C[1]][i],i>2?0.3:1]),s.n))+
   box("Đơn có sai sót theo phòng khám",hbars(group("khoa",v=>v||"?"),C[2]))+
   (isAdmin()?box("Đơn có sai sót theo dược sĩ kiểm",hbars(group("owner",dsOf),C[1])):"")}
-const VER="1.9";
+const VER="1.10";
 const about=()=>`<div class="about"><b>Kiểm soát đơn ngoại trú</b> · Phiên bản ${VER} (12/2026)<br>Trung tâm Y tế Khu vực Bình Long · Khoa Dược<br>ThS. DS. Nguyễn Quân Bình</div>`;
 const hero=()=>`<div class="hero">${document.querySelector("header .logo").outerHTML.replace('class="logo"','')}<div class="a">Trung tâm Y tế Khu vực Bình Long</div><div class="b">Khoa Dược</div><h1>Kiểm soát đơn ngoại trú</h1></div>`;
 const TABS=[["in","Nhập đơn",'<path d="M12 5v14M5 12h14"/>',vIn],["list","Đã kiểm",'<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',vList],["sum","Tổng hợp",'<path d="M5 20V10M12 20V4M19 20v-7"/>',vSum],["dash","Biểu đồ",'<path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/>',vDash],["acc","Tài khoản",'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>',vAcc],["help","Hướng dẫn",'<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.7M12 17h.01"/>',vHelp],["cfg","Cài đặt",'<path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/>',vCfg]];
@@ -541,7 +541,7 @@ const XL=(()=>{
       const font=idx(fonts,`<font>${s.b?"<b/>":""}${s.i?"<i/>":""}<sz val="${s.sz||12}"/><color rgb="FF${s.color||"000000"}"/><name val="Times New Roman"/><family val="1"/></font>`);
       const fill=s.fill?idx(fills,`<fill><patternFill patternType="solid"><fgColor rgb="FF${s.fill}"/><bgColor indexed="64"/></patternFill></fill>`):0;
       const fmt=!z?0:z==="#,##0"?3:164+idx(fmts,z);
-      return idx(xfs,`<xf numFmtId="${fmt}" fontId="${font}" fillId="${fill}" borderId="${s.box?1:0}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="${s.h||"general"}" vertical="center"${s.wrap?' wrapText="1"':""}/></xf>`)}
+      return idx(xfs,`<xf numFmtId="${fmt}" fontId="${font}" fillId="${fill}" borderId="${s.box?1:0}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="${s.h||"general"}" vertical="center"${s.wrap?' wrapText="1"':""}${s.box&&s.h==="left"?' indent="1"':""}/></xf>`)}
     const files=[], names=[]; let media=0, drawings=0;
     sheets.forEach((sh,n)=>{
       const rows=sh.rows.map((row,r)=>{if(!row)return"";
@@ -590,28 +590,41 @@ function ruleUnder(sh,a,b,row,ht,len){
 const dmy=()=>{const[y,m,d]=today().split("-");return{d,m,y}};
 function statsSheet(l){
   const st=stats(l), P=v=>v==null?"–":{v,z:"0.0%"}, N=v=>({v,z:"#,##0"});
-  const sh={name:"ThongKe",cols:[46,14,16,16,16,16,18],rows:[],merges:[],lines:[]};
-  const add=(cells,ht)=>sh.rows.push({c:cells,ht})-1;
-  const line=(t,s,ht)=>{const r=add([TXT(t,{h:"center",wrap:1,...s})],ht);sh.merges.push(`A${r+1}:G${r+1}`);return r};
-  const two=(a,sa,b,sb,ht)=>{const r=add([TXT(a,{h:"center",...sa}),null,TXT(b,{h:"center",...sb})],ht);sh.merges.push(`A${r+1}:B${r+1}`,`C${r+1}:G${r+1}`);return r};
+  // column A holds the label; 30 narrow columns share the data part, so every table has the same width
+  const GRID=30, sh={name:"ThongKe",cols:[44,...Array(GRID).fill(3)],rows:[],merges:[],lines:[],breaks:[]};
+  const LAST=XL.col(GRID), px=sh.cols.map(w=>w*7+5);
+  const add=(cells,ht)=>sh.rows.push({c:cells,ht:ht||16.5})-1;
+  // cells placed by column range [from,to]; the range is merged and every cell keeps the style
+  const put=(parts,ht)=>{const c=Array(GRID+1).fill(null), r=sh.rows.length;
+    for(const[from,to,v,s,z]of parts){for(let i=from;i<=to;i++)c[i]={v:i===from?v:"",s,z};if(to>from)sh.merges.push(`${XL.col(from)}${r+1}:${XL.col(to)}${r+1}`)}
+    return add(c,ht)};
+  const line=(t,s,ht)=>put([[0,GRID,t,{h:"center",...s}]],ht);
+  const two=(a,sa,b,sb,ht)=>put([[0,4,a,{h:"center",...sa}],[5,GRID,b,{h:"center",...sb}]],ht);
   const d=dmy();
   two("TRUNG TÂM Y TẾ KHU VỰC BÌNH LONG",{},"CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM",{b:1},19);
   const r2=two("KHOA DƯỢC",{b:1},"Độc lập - Tự do - Hạnh phúc",{b:1,sz:13},21);
-  ruleUnder(sh,0,1,r2,21,textPx("KHOA DƯỢC",12,1)/2); ruleUnder(sh,2,6,r2,21,textPx("Độc lập - Tự do - Hạnh phúc",13,1));
+  ruleUnder(sh,0,4,r2,21,textPx("KHOA DƯỢC",12,1)/2); ruleUnder(sh,5,GRID,r2,21,textPx("Độc lập - Tự do - Hạnh phúc",13,1));
   two("Số:        /BC-KD",{sz:13},`Bình Long, ngày ${d.d} tháng ${d.m} năm ${d.y}`,{i:1,sz:13},26);
   add([],10);
   line("BÁO CÁO",{b:1,sz:14},21);
   line("Kết quả kiểm soát đơn thuốc ngoại trú",{b:1,sz:14},20);
   const r7=line(`Từ ngày ${vn(l[0].date)} đến ngày ${vn(l[l.length-1].date)}`,{i:1,sz:13},20);
-  ruleUnder(sh,0,6,r7,20,180);
+  ruleUnder(sh,0,GRID,r7,20,180);
   add([],10);
-  sh.breaks=[];
-  const usable=482/Math.min(1,714/((sh.cols.reduce((s,w)=>s+w*7+5,0))*.75));
-  const hOf=r=>r.ht||(r.c.some(c=>c&&c.s&&c.s.wrap&&String(c.v).length>(c===r.c[0]?48:14))?31.5:15.75);
+  const usable=482/Math.min(1,714/(px.reduce((s,w)=>s+w,0)*.75));
   let used=0, done=0;
-  const keep=need=>{for(;done<sh.rows.length;done++)used+=hOf(sh.rows[done]); if(used+need>usable){sh.breaks.push(sh.rows.length);used=0}};
-  const sec=(t,head,body)=>{const tall=20+[head,...body].reduce((s,x)=>s+hOf(x===head?headRow(x):bodyRow(x)),0); if(tall<usable)keep(tall);
-    const r=sh.rows.push(secRow(t,head.length))-1;if(head.length>1)sh.merges.push(`A${r+1}:${XL.col(head.length-1)}${r+1}`);sh.rows.push(headRow(head),...body.map(x=>bodyRow(x)));add([],10)};
+  const keep=need=>{for(;done<sh.rows.length;done++)used+=sh.rows[done].ht; if(used+need>usable){sh.breaks.push(sh.rows.length);used=0}};
+  const spans=n=>n===2?[[0,20],[21,GRID]]:n===3?[[0,10],[11,20],[21,GRID]]:[[0,0],...Array.from({length:n-1},(_,i)=>[1+i*GRID/(n-1),(i+1)*GRID/(n-1)])];
+  const lines=(t,[from,to],bold)=>Math.max(1,Math.ceil(textPx(String(t),12,bold)/(px.slice(from,to+1).reduce((s,w)=>s+w,0)-10)));
+  const sec=(t,head,body)=>{
+    const sp=spans(head.length), hh=17*Math.max(...head.map((v,i)=>lines(v,sp[i],1))), bh=body.map(r=>17*lines(r[0],sp[0]));
+    // the last section stays with the signature block, so signatures never sit alone on a page
+    const tall=20+hh+bh.reduce((s,x)=>s+x,0)+(t.startsWith("9.")?9*16.5:0); if(tall<usable) keep(tall);
+    put([[0,GRID,t,{b:1,fill:SEC_FILL,color:"FFFFFF",box:1}]],20);
+    put(head.map((v,i)=>[...sp[i],v,{b:1,fill:HEAD_FILL,box:1,h:"center",wrap:1}]),hh);
+    body.forEach((r,k)=>put(r.map((x,i)=>{const o=x!==null&&typeof x==="object"?x:{v:x};
+      return[...sp[i],o.v,{box:1,wrap:1,h:i?"center":"left"},o.z]}),bh[k]));
+    add([],10)};
   const rate=(a,b)=>P(b?a/b:null);
   sec("1. Chỉ số chung",["Chỉ số","Giá trị"],[["Số đơn đã kiểm",st.rx],["Đơn đã duyệt",l.filter(r=>r.review==="ok").length],["Đơn không duyệt",l.filter(r=>r.review==="no").length],["Đơn chưa kiểm",l.filter(r=>!r.review).length],["Số đơn có sai sót",st.bad],["Tỷ lệ đơn có sai sót",rate(st.bad,st.rx)],["Tổng số sai sót",st.n],["Bác sĩ đồng ý hoàn toàn (trên số đã phản hồi)",P(st.agree)],["Đồng ý, gồm đồng ý một phần",P(st.agree2)],["Sai sót còn chờ phản hồi",st.errs.filter(e=>e.resp===RESP[3]).length],...extra(l).map(([k,v])=>[k,k.startsWith("%")?P(v):N(v)])]);
   sec("2. Loại sai sót",["Loại sai sót","Số lượt","Tỷ lệ","Bác sĩ đồng ý","Nghiêm trọng","Vấn đề PCNE","Nguyên nhân PCNE"],
@@ -621,17 +634,16 @@ function statsSheet(l){
   const simple=(t,vals,f)=>sec(t,["Nội dung","Số lượt","Tỷ lệ"],vals.map(v=>{const n=st.errs.filter(e=>f(e)===v).length;return[v,n,rate(n,st.n)]}));
   simple("6. Mức độ",SEV,e=>e.sev);simple("7. Phản hồi của bác sĩ",RESP,e=>e.resp);simple("8. Kết quả xử trí",OUTC,e=>e.out);
   sec("9. Theo tháng",["Tháng","Đơn đã kiểm","Tổng đơn phát ra","Tỷ lệ đơn được kiểm","Tỷ lệ đơn sai","% BS đồng ý","Tiền thuốc giảm (đ)"],
-    byMonth(l).map(x=>[x.label,x.st.rx,x.total??"–",P(x.cover),rate(x.st.bad,x.st.rx),P(x.st.agree),N(x.saved)]));
-  keep(8*15.75);
-  add([TXT("Nơi nhận:",{b:1,i:1})]);
-  const s1=add([TXT("- Ban Giám đốc (để b/c);",{sz:11}),null,TXT("NGƯỜI LẬP BẢNG",{b:1,sz:13,h:"center"}),null,TXT("TRƯỞNG KHOA DƯỢC",{b:1,sz:13,h:"center"})]);
-  add([TXT("- Lưu: KD.",{sz:11})]);
-  sh.merges.push(`C${s1+1}:D${s1+1}`,`E${s1+1}:G${s1+1}`);
+    byMonth(l).map(x=>[x.label,x.st.rx,x.total==null?"–":N(x.total),P(x.cover),rate(x.st.bad,x.st.rx),P(x.st.agree),N(x.saved)]));
+  keep(8*16.5);
+  put([[0,0,"Nơi nhận:",{b:1,i:1}]]);
+  put([[0,0,"- Ban Giám đốc (để b/c);",{sz:11}],[1,15,"NGƯỜI LẬP BẢNG",{b:1,sz:13,h:"center"}],[16,GRID,"TRƯỞNG KHOA DƯỢC",{b:1,sz:13,h:"center"}]],18);
+  put([[0,0,"- Lưu: KD.",{sz:11}]]);
   add([]);add([]);add([]);
-  const s2=add([null,null,TXT(me().full_name||"",{b:1,sz:13,h:"center"})]);sh.merges.push(`C${s2+1}:D${s2+1}`);
+  put([[1,15,me().full_name||"",{b:1,sz:13,h:"center"}]],18);
   return sh}
 function annex(name,no,title,head,widths,body,o){
-  const d=dmy(), sh={name,cols:widths,rows:[],merges:[],lines:[],images:[],...o}, end=XL.col(Math.min(head.length,8)-1);
+  const d=dmy(), sh={name,cols:widths,rows:[],merges:[],lines:[],images:[],...o}, end=XL.col(head.length-1);
   const line=(t,s,ht)=>{const r=sh.rows.push({ht,c:[TXT(t,{h:"center",...s})]});sh.merges.push(`A${r}:${end}${r}`)};
   line("PHỤ LỤC "+no,{b:1,sz:14},21); line(title,{b:1,sz:13},20);
   line(`(Kèm theo Báo cáo số        /BC-KD ngày ${d.d} tháng ${d.m} năm ${d.y} của Khoa Dược)`,{i:1},19);
