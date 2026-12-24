@@ -92,16 +92,50 @@ const HEAD=["Ngày kiểm","Mã đơn","Khoa / phòng khám","Bác sĩ kê đơn
 const blank=()=>({up:[],rm:[],monthly:[],rx:[],lists:[],people:[],last:{khoa:"",bs:""},since:""});
 const load=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
 let sess=load(SKEY), db=blank(), broken=false, net="", syncing=false, again=false, ui={pw:null,name:null,f:{}};
-function openDb(){db=blank();broken=false;if(!sess)return;
-  try{const s=localStorage.getItem("kiemdon.v2."+sess.uid);if(s)db=Object.assign(blank(),JSON.parse(s))}catch(e){broken=true}}
-openDb();
+let store=null, loading=false;
+const storeOpen=()=>new Promise((ok,no)=>{const q=indexedDB.open("kiemdon-data",1);q.onupgradeneeded=()=>q.result.createObjectStore("db");
+  q.onsuccess=()=>{const c=q.result;c.onversionchange=c.onclose=()=>{c.close();store=null};ok(c)};q.onerror=q.onblocked=()=>no(q.error)});
+function storeDo(mode,fn){return new Promise((ok,no)=>{const t=store.transaction("db",mode,{durability:"strict"}),q=fn(t.objectStore("db"));
+  t.oncomplete=()=>ok(q.result);t.onerror=t.onabort=()=>no(t.error)})}
+// data left in localStorage by an older version: keep every order and photo not yet sent
+function mergeOld(rec,old){
+  for(const r of old.rx||[]){if(!r.dirty)continue;const i=rec.rx.findIndex(x=>x.id===r.id);
+    if(i<0)rec.rx.push(r);else if(r.dirty>(rec.rx[i].dirty||0))rec.rx[i]=r}
+  for(const k of ["up","rm"])rec[k]=[...new Set([...rec[k],...(old[k]||[])])];
+  return rec}
+async function openDb(){
+  db=blank();broken=false;if(!sess){loading=false;return}
+  const uid=sess.uid, key="kiemdon.v2."+uid, mark="kiemdon.idb."+uid; loading=true;
+  try{
+    if(!store) try{store=await storeOpen()}catch(e){store=null}
+    // data already moved but the store will not open: stop rather than start from an empty list
+    if(!store&&localStorage.getItem(mark)) throw new Error("store unavailable");
+    const s=localStorage.getItem(key), old=s?Object.assign(blank(),JSON.parse(s)):null;
+    let rec=store?await storeDo("readonly",o=>o.get(uid)):undefined;
+    if(!sess||sess.uid!==uid) return;
+    if(store&&old){
+      rec=rec?mergeOld(rec,old):old;
+      await storeDo("readwrite",o=>o.put(rec,uid));
+      const back=await storeDo("readonly",o=>o.get(uid));
+      if(!back||back.rx.length!==rec.rx.length) throw new Error("copy check failed");
+      localStorage.setItem(mark,"1");localStorage.removeItem(key)}
+    if(!sess||sess.uid!==uid) return;
+    db=Object.assign(blank(),rec||old||{});
+  }catch(e){console.error(e);if(sess&&sess.uid===uid)broken=true}
+  if(sess&&sess.uid===uid){loading=false;if(broken)toast("Không đọc được dữ liệu trên máy. Đóng app rồi mở lại.")}}
+
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
 const vn=d=>d.split("-").reverse().join("/");
 function toast(m){const t=$("#toast");t.textContent=m;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",2800)}
-function save(){ if(!sess||broken){toast("Không đọc được dữ liệu trên máy nên không ghi đè. Đăng xuất rồi đăng nhập lại.");return false}
-  try{localStorage.setItem("kiemdon.v2."+sess.uid,JSON.stringify(db));return true}catch(e){toast("KHÔNG LƯU ĐƯỢC: bộ nhớ đầy hoặc bị chặn");return false}}
+async function save(){
+  if(!sess||broken||loading){toast("Chưa đọc được dữ liệu trên máy nên không ghi đè. Đóng app rồi mở lại.");return false}
+  try{
+    if(store){const uid=sess.uid;await storeDo("readwrite",o=>o.put(db,uid));localStorage.setItem("kiemdon.idb."+uid,"1")}
+    else localStorage.setItem("kiemdon.v2."+sess.uid,JSON.stringify(db));
+    return true}
+  catch(e){console.error(e);toast("KHÔNG LƯU ĐƯỢC: bộ nhớ đầy hoặc bị chặn");return false}}
 const me=()=>sess?sess.me:{ds_code:"",role:"ds"};
 const isAdmin=()=>me().role==="admin";
 const L=k=>db.lists.filter(x=>x.kind===k&&x.active).map(x=>x.name);
@@ -135,7 +169,7 @@ async function login(user,pw){
     const t=await http("/auth/v1/token?grant_type=password",{method:"POST",body:{email:user.includes("@")?user:user+"@kiemdon.local",password:pw}});
     const s=fromToken(t), p=await http(`/rest/v1/profiles?id=eq.${s.uid}&select=*`,{token:s.access});
     if(!p.length||!p[0].active) return toast(p.length&&p[0].pending?"Tài khoản đang chờ admin duyệt":"Tài khoản chưa được cấp quyền hoặc đã bị khóa");
-    sess={...s,me:p[0]}; keepSess(); openDb(); cur=newRx(); tab="in"; render(); sync();
+    sess={...s,me:p[0]}; keepSess(); await openDb(); await loadDir(); if(!sess) return; cur=newRx(); tab="in"; render(); sync();
   }catch(e){toast(e.status===400?"Sai tên đăng nhập hoặc mật khẩu":e.msg)}}
 async function register(){
   const f=ui.f, username=(f.r_user||"").trim().toLowerCase(), full_name=(f.r_name||"").trim();
@@ -145,7 +179,8 @@ async function register(){
   try{await http("/functions/v1/register",{method:"POST",body:{username,full_name,password:f.r_pw},token:ANON});
     ui={pw:null,name:null,f:{}};render();toast("Đã gửi đăng ký. Chờ admin duyệt rồi đăng nhập.")}catch(e){toast(e.msg)}}
 function signOut(msg){
-  if(sess&&!waiting()) localStorage.removeItem("kiemdon.v2."+sess.uid);
+  if(sess&&!loading&&!broken&&!waiting()){const uid=sess.uid;localStorage.removeItem("kiemdon.v2."+uid);localStorage.removeItem("kiemdon.idb."+uid);
+    if(store)storeDo("readwrite",o=>o.delete(uid)).catch(()=>{})}
   sess=null;localStorage.removeItem(SKEY);db=blank();ui={pw:null,name:null,f:{}};flt={from:"",to:"",khoa:"",bs:"",ds:"",pending:false};tab="in";render();if(msg)toast(msg)}
 const toRow=r=>({id:r.id,rx_code:(r.rx_code||"").trim(),date:r.date,code:r.code,khoa:r.khoa,bs:r.bs,age:r.age===""?null:Math.round(+r.age),age_u:r.age_u==="m"?"m":"y",nd:r.nd===""?null:Math.round(+r.nd),errs:r.errs,deleted:!!r.deleted,abx:r.abx??null,bhyt:r.bhyt??null,saved:+r.saved||0});
 const fromRow=x=>({...x,age:x.age??"",nd:x.nd??""});
@@ -180,6 +215,48 @@ async function imgUrl(p){
   let buf=await idbGet(p).catch(()=>null);
   if(!buf){buf=await (await fileReq("GET",`/storage/v1/object/authenticated/${BUCKET}/${p}`)).arrayBuffer();idbPut(p,buf).catch(()=>{})}
   const u=URL.createObjectURL(new Blob([buf],{type:"image/jpeg"}));urls.set(p,u);return u}
+let dirH=null, dirAsk=false, bkBusy=false;
+const bkKey=()=>"kiemdon.bk."+sess.uid;
+const bkMeta=()=>{try{return JSON.parse(localStorage.getItem(bkKey()))||{}}catch(e){return{}}};
+async function loadDir(){dirH=null;dirAsk=false;if(!sess||!store||!window.showDirectoryPicker)return;
+  try{dirH=await storeDo("readonly",o=>o.get("dir:"+sess.uid))||null;if(dirH)dirAsk=await dirH.queryPermission({mode:"readwrite"})!=="granted"}catch(e){console.error(e)}}
+async function writeFile(dir,name,data){const h=await dir.getFileHandle(name,{create:true}),w=await h.createWritable();await w.write(data);await w.close()}
+const has=(dir,name)=>dir.getFileHandle(name).then(()=>true,()=>false);
+async function backup(manual){
+  if(bkBusy||!sess||!isAdmin()||!dirH||broken||loading) return;
+  try{let p=await dirH.queryPermission({mode:"readwrite"});
+    if(p!=="granted"&&manual) p=await dirH.requestPermission({mode:"readwrite"});
+    dirAsk=p!=="granted"; if(dirAsk){if(manual)toast("Chưa được phép ghi vào thư mục");return render()}
+  }catch(e){console.error(e);return}
+  const meta=bkMeta(), stamp=db.since+"|"+live().length;
+  if(!manual&&(meta.stamp===stamp||Date.now()-(meta.at||0)<600000)) return;
+  bkBusy=true; let fail=0;
+  try{
+    const all=live(), started=db.since;
+    await writeFile(dirH,`dulieu_${today()}.json`,JSON.stringify({saved:new Date().toISOString(),rx:db.rx,lists:db.lists,people:db.people,monthly:db.monthly}));
+    const pics=await dirH.getDirectoryHandle("anh",{create:true});
+    for(const r of all) for(const p of paths(r)){
+      const name=(r.code+"_"+p.split("/").pop()).replace(/[^\p{L}\p{N}._-]/gu,"_");
+      if(await has(pics,name)) continue;
+      try{const bytes=await photoBytes(p);await writeFile(pics,name,bytes)}catch(e){console.error(e);fail++}}
+    for(const m of [...new Set(all.map(r=>r.date.slice(0,7)))].sort()){
+      const l=all.filter(r=>r.date.startsWith(m)).sort((a,b)=>a.date.localeCompare(b.date)||a.code.localeCompare(b.code)), name=`BaoCao_${m}.xlsx`;
+      const changed=!meta.since||l.some(r=>Date.parse(r.updated_at||0)>Date.parse(meta.since));
+      if(!manual&&!changed&&await has(dirH,name)) continue;
+      try{const out=await buildReport(l);await writeFile(dirH,name,out.blob);fail+=out.missing}catch(e){console.error(e);fail++}}
+    localStorage.setItem(bkKey(),JSON.stringify(fail?{...meta,at:Date.now(),fail}:{at:Date.now(),stamp,since:started,ok:Date.now()}));
+    if(manual) toast(fail?`Đã lưu, còn ${fail} tệp chưa ghi được`:"Đã lưu vào máy tính");
+  }catch(e){console.error(e);toast("Không lưu được vào thư mục đã chọn")}
+  finally{bkBusy=false;if(manual)render()}}
+const bkCard=()=>{if(!isAdmin())return"";const m=bkMeta();
+  return `<div class="card"><h3>Lưu vào máy tính</h3>${!window.showDirectoryPicker?"<p>Chỉ dùng được trên máy tính, trình duyệt Chrome hoặc Edge.</p>":!dirH?'<p>Chọn một thư mục riêng trên máy, app tự lưu dữ liệu, ảnh và báo cáo Excel vào đó.</p><button data-a="bkpick">Chọn thư mục lưu</button>':
+    `<p>Thư mục: <b>${esc(dirH.name)}</b><br>Lần lưu đủ gần nhất: ${m.ok?new Date(m.ok).toLocaleString("vi-VN"):"chưa có"}${m.fail?`<br><span class="why">Còn ${m.fail} tệp chưa ghi được. Đóng file Excel đang mở, kiểm tra mạng rồi lưu lại.</span>`:""}</p><button data-a="bknow">Lưu ngay</button><button class="alt" data-a="bkpick">Đổi thư mục</button><button class="alt" data-a="bkstop">Ngừng lưu</button>`}
+    <div class="note">Thư mục này có ảnh đơn thuốc. Không đặt trong thư mục dùng chung và không tải lên GitHub.</div></div>`};
+document.addEventListener("click",async ev=>{const a=ev.target.closest("[data-a]")?.dataset.a;if(!sess||!["bkpick","bknow","bkstop"].includes(a))return;
+  if(a==="bkpick"){let h;try{h=await window.showDirectoryPicker({id:"kiemdon",mode:"readwrite",startIn:"documents"})}catch(e){return}
+    dirH=h;dirAsk=false;localStorage.removeItem(bkKey());await storeDo("readwrite",o=>o.put(h,"dir:"+sess.uid));render();await backup(true)}
+  else if(a==="bkstop"){if(!confirm("Ngừng lưu vào thư mục này? Các tệp đã lưu vẫn giữ nguyên."))return;dirH=null;dirAsk=false;await storeDo("readwrite",o=>o.delete("dir:"+sess.uid));render()}
+  else await backup(true)});
 function hydrate(){document.querySelectorAll("img[data-img]").forEach(async x=>{try{x.src=await imgUrl(x.dataset.img)}catch(e){x.alt="Cần mạng để xem"}})}
 const imgBox=(e,i)=>!(e.resp===RESP[1]||e.resp===RESP[2]||(e.imgs||[]).length)?"":`<label>Ảnh lưu trữ (bác sĩ không điều chỉnh)</label>
   <div class="thumbs">${(e.imgs||[]).map(p=>`<div><img data-img="${p}" alt="Ảnh đơn"><button type="button" class="warn" data-rmimg="${p}" data-i="${i}">Xóa</button></div>`).join("")}</div>
@@ -239,7 +316,7 @@ async function pull(){
     if(!db.since||Date.parse(x.updated_at)>Date.parse(db.since)) db.since=x.updated_at}
   save()}
 async function sync(){
-  if(!sess||broken) return; if(syncing){again=true;return}
+  if(!sess||broken||loading) return; if(syncing){again=true;return}
   const snap=()=>JSON.stringify([db.rx,db.lists,db.people,sess&&sess.me]), was=snap();
   syncing=true; net="Đang đồng bộ"; head();
   try{
@@ -247,7 +324,7 @@ async function sync(){
     if(!p.length||!p[0].active){signOut("Tài khoản đã bị khóa");return}
     if(p[0].role!==sess.me.role){if(p[0].role!=="admin")db.rx=db.rx.filter(r=>r.owner===sess.uid);db.since="";save()}
     sess.me=p[0];keepSess();
-    await push(); if(sess) await syncImgs(); if(sess) await pull(); net=sess&&waiting()?"Còn đơn chưa gửi":"Đã đồng bộ";
+    await push(); if(sess) await syncImgs(); if(sess) await pull(); net=sess&&waiting()?"Còn đơn chưa gửi":"Đã đồng bộ"; if(sess) backup(false);
   }catch(e){
     if(e.net) net="Ngoại tuyến";
     else if(e.status===400||e.status===401){signOut("Phiên đăng nhập hết hạn. Đăng nhập lại.")}
@@ -265,7 +342,7 @@ async function listWrite(method,path,body,headers={Prefer:"return=minimal"}){
   catch(e){toast(e.status===409?"Tên này đã có":e.msg)}}
 const newErr=()=>({type:"",drug:"",desc:"",sev:"",act:"",prop:"",resp:"Chưa phản hồi",why:"",out:""});
 function newRx(){const d=today();return{id:null,date:d,code:nextCode(d),auto:true,age_u:"y",rx_code:nextRxCode(d),rxAuto:true,abx:null,bhyt:null,saved:"",khoa:db.last.khoa,bs:db.last.bs,age:"",nd:"",errs:[]}}
-let cur=sess?newRx():null, tab="in", flt={from:"",to:"",khoa:"",bs:"",ds:"",pending:false}, shown=50;
+let cur=null, tab="in", flt={from:"",to:"",khoa:"",bs:"",ds:"",pending:false}, shown=50;
 const opts=(list,v,ph)=>`<option value="">${ph}</option>`+[...new Set(v&&!list.includes(v)?[...list,v]:list)].map(x=>`<option${x===v?" selected":""}>${esc(x)}</option>`).join("");
 const chips=(list,v,i,f)=>`<div class="chips">${list.map(x=>`<button type="button" data-chip="${i}" data-f="${f}" class="${x===v?"on":""}">${esc(x)}</button>`).join("")}</div>`;
 function vIn(){
@@ -325,7 +402,7 @@ async function review(ids,v){
   catch(e){toast(e.net?"Cần có mạng để duyệt":e.msg)}}
 const reviewBox=()=>!cur.id?"":`<div class="card rev ${cur.review||""}"><b>${revName(cur.review)}</b>${cur.review_note?`<br><small>Lý do: ${esc(cur.review_note)}</small>`:""}
   ${isAdmin()?`<div class="bt"><button type="button" data-one="ok">Duyệt</button><button type="button" class="warn" data-one="no">Không duyệt</button></div><div class="note">Sửa nội dung đơn thì bấm Lưu đơn trước khi duyệt.</div>`:cur.review?'<div class="note">Sửa và lưu lại thì đơn quay về Chưa kiểm.</div>':""}</div>`;
-const alertBar=()=>{const n=alertCount();return n&&tab!=="list"?`<button type="button" class="alertbar" data-a="gopend">${isAdmin()?`Có ${n} đơn chưa kiểm`:`Có ${n} đơn không được duyệt`} · Xem ngay</button>`:""};
+const alertBar=()=>{const n=alertCount();return (dirH&&dirAsk&&isAdmin()&&tab!=="cfg"?'<button type="button" class="alertbar" data-a="bknow">Chưa lưu vào máy tính · Bấm để cho phép</button>':"")+(n&&tab!=="list"?`<button type="button" class="alertbar" data-a="gopend">${isAdmin()?`Có ${n} đơn chưa kiểm`:`Có ${n} đơn không được duyệt`} · Xem ngay</button>`:"")};
 // ---- outside signals: icon badge, window title, system notification ----
 let seen=null, seenFor=null;
 function signals(){
@@ -413,6 +490,7 @@ function vCfg(){
   <button data-a="sync">Đồng bộ ngay</button></div>
   ${isAdmin()?monthCard()+listCard("bs","Bác sĩ")+listCard("khoa","Phòng khám"):""}
   ${notifyCard()}
+  ${bkCard()}
   <div class="card"><h3>Dữ liệu</h3><button data-a="xlsx">Xuất Excel (theo bộ lọc ở Tổng hợp)</button>
   <button class="alt" data-a="bk">Tải bản sao lưu</button>
   ${old.length?`<button class="alt" data-a="old">Đưa ${old.length} đơn từ bản cũ vào tài khoản này</button>`:""}</div>
@@ -446,7 +524,7 @@ function vDash(){
   box("Phản hồi của bác sĩ",donut(resp.map(([t,n],i)=>[t,n,[C[1],C[0],C[2],C[0],C[1]][i],i>2?0.3:1]),s.n))+
   box("Đơn có sai sót theo phòng khám",hbars(group("khoa",v=>v||"?"),C[2]))+
   (isAdmin()?box("Đơn có sai sót theo dược sĩ kiểm",hbars(group("owner",dsOf),C[1])):"")}
-const VER="1.10";
+const VER="1.12";
 const about=()=>`<div class="about"><b>Kiểm soát đơn ngoại trú</b> · Phiên bản ${VER} (12/2026)<br>Trung tâm Y tế Khu vực Bình Long · Khoa Dược<br>ThS. DS. Nguyễn Quân Bình</div>`;
 const hero=()=>`<div class="hero">${document.querySelector("header .logo").outerHTML.replace('class="logo"','')}<div class="a">Trung tâm Y tế Khu vực Bình Long</div><div class="b">Khoa Dược</div><h1>Kiểm soát đơn ngoại trú</h1></div>`;
 const TABS=[["in","Nhập đơn",'<path d="M12 5v14M5 12h14"/>',vIn],["list","Đã kiểm",'<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',vList],["sum","Tổng hợp",'<path d="M5 20V10M12 20V4M19 20v-7"/>',vSum],["dash","Biểu đồ",'<path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/>',vDash],["acc","Tài khoản",'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>',vAcc],["help","Hướng dẫn",'<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.7M12 17h.01"/>',vHelp],["cfg","Cài đặt",'<path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/>',vCfg]];
@@ -464,7 +542,9 @@ function render(){
   hydrate();
   $("#nav").innerHTML=TABS.filter(x=>x[0]!=="acc"||isAdmin()).map(x=>`<button data-tab="${x[0]}" class="${x[0]===tab?"on":""}"><svg viewBox="0 0 24 24">${x[2]}</svg>${x[1]}${x[0]==="acc"&&pend().length?`<i class="dot">${pend().length}</i>`:""}${x[0]==="list"&&alertCount()?`<i class="dot">${alertCount()}</i>`:""}</button>`).join("");
 }
-function saveRx(){
+let saving=false;
+async function saveRx(){
+  if(saving) return;
   if(!cur.date||!cur.code.trim()) return toast("Thiếu ngày hoặc mã đơn");
   if(!cur.bs||!cur.khoa) return toast("Chọn phòng khám và bác sĩ");
   if(cur.age!==""&&!(+cur.age>=0&&+cur.age<=(cur.age_u==="m"?1500:125))) return toast("Kiểm tra lại tuổi và đơn vị Năm / Tháng");
@@ -480,7 +560,8 @@ function saveRx(){
   const up0=db.up.slice(), rm0=db.rm.slice();
   db.up=[...db.up.filter(p=>!oldP.includes(p)||newP.includes(p)),...newP.filter(p=>!oldP.includes(p))];
   db.rm=[...db.rm,...oldP.filter(p=>!newP.includes(p))];
-  if(!save()){db.rx=before;db.up=up0;db.rm=rm0;return}
+  saving=true; const stored=await save(); saving=false;
+  if(!stored){db.rx=before;db.up=up0;db.rm=rm0;return}
   const edited=!!cur.id; cur=newRx(); if(edited) tab="list"; toast("Đã lưu "+code); document.activeElement.blur(); render(); scrollTo(0,0); sync();
 }
 async function give(blob,name){
@@ -670,11 +751,7 @@ async function photoSheet(l){
   const sh=annex("MaDonThuoc",2,"Mã đơn thuốc và ảnh lưu",["Mã đơn","Mã đơn thuốc","Ngày kiểm","Dược sĩ kiểm","Số ảnh lưu",...Array.from({length:n},(_,k)=>"Ảnh "+(k+1))],[18,28,14,14,12,...Array(n).fill(CW)],body,{images});
   return{sh,missing,total}}
 let exporting=false;
-async function exportXlsx(){
-  const l=filtered().slice().sort((a,b)=>a.date.localeCompare(b.date)||a.code.localeCompare(b.code));
-  if(!l.length) return toast("Không có đơn trong khoảng lọc");
-  if(exporting) return; exporting=true; toast("Đang tạo file Excel...");
-  try{
+async function buildReport(l){
     const head=[...HEAD,"Vấn đề PCNE","Nguyên nhân PCNE","Có kháng sinh","BHYT","Tiền thuốc giảm (đ)","Tuổi (tháng)","Trạng thái duyệt","Lý do không duyệt"], body=[];
     for(const r of l) for(const [k,e] of (r.errs.length?r.errs:[{type:NO}]).entries()){
       const [y,m,d]=r.date.split("-").map(Number);
@@ -683,8 +760,15 @@ async function exportXlsx(){
     const data=annex("XuatDuLieu",1,"Dữ liệu chi tiết từng sai sót",head,head.map((_,i)=>wide[i]||13),body,{a3:true});
     const ph=await photoSheet(l);
     const blob=XL.build([statsSheet(l),data,ph.sh]);
+    return{blob,missing:ph.missing}}
+async function exportXlsx(){
+  const l=filtered().slice().sort((a,b)=>a.date.localeCompare(b.date)||a.code.localeCompare(b.code));
+  if(!l.length) return toast("Không có đơn trong khoảng lọc");
+  if(exporting) return; exporting=true; toast("Đang tạo file Excel...");
+  try{
+    const{blob,missing}=await buildReport(l);
     await give(blob,`kiemdon_${me().ds_code}_${today()}.xlsx`);
-    if(ph.missing) toast(`${ph.missing} ảnh chưa tải được, cần có mạng rồi xuất lại`);
+    if(missing) toast(`${missing} ảnh chưa tải được, cần có mạng rồi xuất lại`);
   }catch(e){console.error(e);toast("Không tạo được file Excel")}
   finally{exporting=false}}
 // ---- multi-select of error types: one card per ticked type, optional shared values ----
@@ -733,7 +817,7 @@ document.addEventListener("click",async ev=>{
     try{await call("/auth/v1/user",{method:"PUT",body:{password:p}});ui.f={};render();toast("Đã đổi mật khẩu")}catch(e){toast(e.msg)}}
   else if(d.a==="old"){const o=load(OLD);if(!o||!confirm(`Đưa ${o.rx.length} đơn của bản cũ vào tài khoản ${me().ds_code}?`))return;
     for(const r of o.rx)db.rx.push({id:crypto.randomUUID(),owner:sess.uid,date:r.date,code:r.code,khoa:r.khoa,bs:r.bs,age:r.age,nd:r.nd,errs:r.errs,dirty:Date.now()});
-    if(save()){localStorage.removeItem(OLD);render();sync()}}
+    if(await save()){localStorage.removeItem(OLD);render();sync()}}
   else if(d.new){const n=(ui.f["new_"+d.new]||"").trim();if(!n)return toast("Gõ tên trước khi bấm Thêm");listWrite("POST","/rest/v1/lists",{kind:d.new,name:n})}
   else if(d.ren){const x=db.lists.find(x=>x.id==d.ren),n=(prompt("Tên mới (đơn đã nhập giữ tên cũ)",x.name)||"").trim();if(n&&n!==x.name)listWrite("PATCH","/rest/v1/lists?id=eq."+x.id,{name:n})}
   else if(d.tog){const x=db.lists.find(x=>x.id==d.tog);listWrite("PATCH","/rest/v1/lists?id=eq."+x.id,{active:!x.active})}
@@ -773,6 +857,5 @@ if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostnam
   sw.addEventListener("controllerchange",()=>{if(had)banner();had=true});
   sw.register("sw.js").then(reg=>{if(!reg)return;const check=()=>{if(!document.hidden&&navigator.onLine)reg.update().catch(()=>{})};
     check();document.addEventListener("visibilitychange",check);addEventListener("online",check);setInterval(check,600000)})}
-render();
-sync();
+openDb().then(loadDir).then(()=>{if(sess)cur=newRx();render();sync()});
 </script></body></html>
